@@ -1,0 +1,382 @@
+import { BrowserWindow, ipcMain, shell, type Session, type WebContents } from 'electron';
+import { IpcChannels } from '../shared/channels';
+import type {
+  ChromeAction,
+  ChromeOverlayPlace,
+  ChromeSnapshot,
+  PageCommand,
+  SessionSnapshot,
+  SidebarAction,
+  SidebarEdgePhase,
+  SidebarSnapshot,
+  SplitLayout,
+} from '../shared/types';
+import type { ViewManager } from './view-manager';
+import { placeChromeOverlay, sendChromeState, setChromeOverlayColor } from './chrome-overlay';
+import {
+  sendSidebarState,
+  setSidebarHotExtra,
+  setSidebarOverlayColor,
+  setSidebarOverlayVisible,
+} from './sidebar-overlay';
+import { readDeviceAccent } from './device-accent';
+import { closeExtensionPopup } from './extension-popup';
+import {
+  inspectExtension,
+  installExtension,
+  listExtensions,
+  loadUnpackedExtension,
+  openInstalledExtension,
+  packExtension,
+  removeInstalledExtension,
+  setExtensionEnabled,
+  setExtensionPinned,
+  setPinNewExtensions,
+  updateExtensions,
+} from './extensions';
+import { loadSession, saveSession } from './session-store';
+import { clearSite, describeSite, setSitePermissions } from './site-info';
+import type { SitePermission } from '../shared/types';
+
+function notifyExtensionsChanged(sender: WebContents): void {
+  const win = BrowserWindow.fromWebContents(sender);
+  if (!win || win.isDestroyed()) return;
+  win.webContents.send(IpcChannels.CHROME_ACTION, { type: 'extensions-changed' });
+}
+
+export function registerIpcHandlers(
+  getViews: (sender: WebContents) => ViewManager | null,
+  openWindow: (incognito: boolean, openUrl?: string) => void,
+): void {
+  ipcMain.handle(
+    IpcChannels.CREATE_TAB,
+    (event, payload: { tabId: string; url: string }) => {
+      const views = getViews(event.sender);
+      views?.createTab(payload.tabId, payload.url);
+      return views?.getTabSnapshot(payload.tabId) ?? null;
+    },
+  );
+
+  ipcMain.handle(IpcChannels.DESTROY_TAB, (event, tabId: string) => {
+    getViews(event.sender)?.destroyTab(tabId);
+  });
+
+  ipcMain.handle(
+    IpcChannels.NAVIGATE,
+    (event, payload: { tabId: string; url: string }) => {
+      getViews(event.sender)?.navigate(payload.tabId, payload.url);
+    },
+  );
+
+  ipcMain.handle(IpcChannels.GO_BACK, (event, tabId: string) => {
+    getViews(event.sender)?.goBack(tabId);
+  });
+
+  ipcMain.handle(IpcChannels.GO_FORWARD, (event, tabId: string) => {
+    getViews(event.sender)?.goForward(tabId);
+  });
+
+  ipcMain.handle(
+    IpcChannels.RELOAD,
+    (event, payload: { tabId: string; hard?: boolean }) => {
+      getViews(event.sender)?.reload(payload.tabId, payload.hard);
+    },
+  );
+
+  ipcMain.handle(IpcChannels.STOP, (event, tabId: string) => {
+    getViews(event.sender)?.stop(tabId);
+  });
+
+  ipcMain.handle(IpcChannels.SET_LAYOUT, (event, layout: SplitLayout) => {
+    getViews(event.sender)?.applyLayout(layout);
+  });
+
+  ipcMain.handle(IpcChannels.CAPTURE_TAB, async (event, tabId: string) => {
+    return (await getViews(event.sender)?.captureTab(tabId)) ?? null;
+  });
+
+  ipcMain.handle(IpcChannels.SET_CHROME_HOLD, (event, hold: boolean, epoch: number) => {
+    getViews(event.sender)?.setChromeHold(Boolean(hold), Number(epoch) || 0);
+  });
+
+  ipcMain.handle(IpcChannels.FOCUS_TAB, (event, tabId: string) => {
+    getViews(event.sender)?.focusTab(tabId);
+  });
+
+  ipcMain.handle(IpcChannels.OPEN_EXTERNAL, async (_e, url: string) => {
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      await shell.openExternal(url);
+      return;
+    }
+    if (url.startsWith('show-file:')) {
+      const filePath = url.slice('show-file:'.length);
+      if (filePath.startsWith('/') || /^[A-Za-z]:\\/.test(filePath)) {
+        shell.showItemInFolder(filePath);
+      }
+    }
+  });
+
+  ipcMain.handle(IpcChannels.GET_TAB_STATE, (event, tabId: string) => {
+    return getViews(event.sender)?.getTabSnapshot(tabId) ?? null;
+  });
+
+  ipcMain.handle(IpcChannels.SAVE_SESSION, (_e, snapshot: SessionSnapshot) => {
+    saveSession(snapshot);
+  });
+
+  ipcMain.handle(IpcChannels.LOAD_SESSION, () => {
+    return loadSession();
+  });
+
+  ipcMain.handle(IpcChannels.SET_SIDEBAR_OVERLAY, (event, visible: boolean) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win) setSidebarOverlayVisible(win, visible);
+  });
+
+  ipcMain.handle(IpcChannels.SET_SIDEBAR_HOT, (event, extra: number) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || event.sender.id !== win.webContents.id || typeof extra !== 'number') return;
+    setSidebarHotExtra(win, extra);
+  });
+
+  ipcMain.handle(IpcChannels.GET_DEVICE_ACCENT, () => readDeviceAccent());
+
+  ipcMain.handle(
+    IpcChannels.SET_CHROME_COLOR,
+    (event, payload: { surface0?: string; surface1?: string }) => {
+      const hex = /^#[0-9a-fA-F]{6}$/;
+      const win = BrowserWindow.fromWebContents(event.sender);
+      if (payload.surface0 && hex.test(payload.surface0)) {
+        win?.setBackgroundColor(payload.surface0);
+      }
+      if (payload.surface1 && hex.test(payload.surface1) && win) {
+        setSidebarOverlayColor(win, payload.surface1);
+        setChromeOverlayColor(win, payload.surface1);
+      }
+    },
+  );
+
+  ipcMain.handle(IpcChannels.LIST_EXTENSIONS, () => listExtensions());
+
+  ipcMain.handle(IpcChannels.INSTALL_EXTENSION, async (event, source: string) => {
+    if (typeof source !== 'string') return { ok: false, error: 'Paste a Chrome Web Store link or the extension ID.' };
+    const result = await installExtension(source);
+    if (result.ok) notifyExtensionsChanged(event.sender);
+    return result;
+  });
+
+  ipcMain.handle(IpcChannels.LOAD_UNPACKED_EXTENSION, async (event) => {
+    const result = await loadUnpackedExtension();
+    if (result.ok) notifyExtensionsChanged(event.sender);
+    return result;
+  });
+
+  ipcMain.handle(IpcChannels.REMOVE_EXTENSION, (event, id: string) => {
+    if (typeof id !== 'string') return { ok: false, error: 'Extension not found.' };
+    const result = removeInstalledExtension(id);
+    if (result.ok) notifyExtensionsChanged(event.sender);
+    return result;
+  });
+
+  ipcMain.handle(IpcChannels.SET_EXTENSION_ENABLED, async (event, id: string, enabled: boolean) => {
+    if (typeof id !== 'string') return { ok: false, error: 'Extension not found.' };
+    const result = await setExtensionEnabled(id, Boolean(enabled));
+    if (result.ok) notifyExtensionsChanged(event.sender);
+    return result;
+  });
+
+  ipcMain.handle(IpcChannels.OPEN_EXTENSION, (event, id: string) => {
+    if (typeof id !== 'string') return { ok: false, error: 'Extension not found.' };
+    const page = getViews(event.sender)?.activePage();
+    return openInstalledExtension(id, page?.id, page?.url);
+  });
+
+  ipcMain.handle(IpcChannels.CLOSE_EXTENSION_POPUP, () => {
+    closeExtensionPopup();
+  });
+
+  ipcMain.handle(IpcChannels.SET_EXTENSION_PINNED, (event, id: string, pinned: boolean) => {
+    if (typeof id !== 'string') return { ok: false, error: 'Extension not found.' };
+    const result = setExtensionPinned(id, Boolean(pinned));
+    if (result.ok) notifyExtensionsChanged(event.sender);
+    return result;
+  });
+
+  ipcMain.handle(IpcChannels.SET_PIN_NEW_EXTENSIONS, (_event, pinNew: boolean) => {
+    return setPinNewExtensions(Boolean(pinNew));
+  });
+
+  ipcMain.handle(IpcChannels.UPDATE_EXTENSIONS, async (event) => {
+    const result = await updateExtensions();
+    if (result.ok) notifyExtensionsChanged(event.sender);
+    return result;
+  });
+
+  ipcMain.handle(IpcChannels.PACK_EXTENSION, () => packExtension());
+
+  ipcMain.handle(IpcChannels.INSPECT_EXTENSION, (_event, id: string) => {
+    if (typeof id !== 'string') return { ok: false, error: 'Extension not found.' };
+    return inspectExtension(id);
+  });
+
+  ipcMain.handle(IpcChannels.OPEN_WINDOW, (_event, incognito: boolean, openUrl?: string) => {
+    const url =
+      typeof openUrl === 'string' && /^https?:\/\//i.test(openUrl) ? openUrl : undefined;
+    openWindow(Boolean(incognito), url);
+  });
+
+  ipcMain.handle(IpcChannels.SET_AUDIO_MUTED, (event, tabId: string, muted: boolean) => {
+    if (typeof tabId !== 'string') return;
+    getViews(event.sender)?.setAudioMuted(tabId, Boolean(muted));
+  });
+
+  ipcMain.handle(IpcChannels.PAGE_COMMAND, async (event, command: PageCommand) => {
+    const views = getViews(event.sender);
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!views) return;
+    const tabId = command.tabId ?? '';
+    const shellPage = event.sender;
+    if (command.action === 'zoom-in') return views.zoom(tabId, 'in');
+    if (command.action === 'zoom-out') return views.zoom(tabId, 'out');
+    if (command.action === 'zoom-reset') return views.zoom(tabId, 'reset');
+    if (command.action === 'zoom-get') return views.zoomFactor(tabId);
+    if (command.action === 'find') {
+      if (!views.find(tabId, command.text ?? '')) {
+        const text = command.text ?? '';
+        if (text) await shellPage.executeJavaScript(`window.find(${JSON.stringify(text)})`);
+        else await shellPage.executeJavaScript('window.getSelection()?.removeAllRanges()');
+      }
+      return;
+    }
+    if (command.action === 'find-stop') {
+      if (!views.stopFind(tabId)) {
+        await shellPage.executeJavaScript('window.getSelection()?.removeAllRanges()');
+      }
+      return;
+    }
+    if (command.action === 'print') {
+      if (!views.print(tabId)) shellPage.print();
+      return;
+    }
+    if (command.action === 'save') {
+      await views.savePage(tabId);
+      return;
+    }
+    if (command.action === 'devtools') views.toggleDevTools(command.tabId, shellPage);
+    if (command.action === 'fullscreen' && win) win.setFullScreen(!win.isFullScreen());
+  });
+
+  ipcMain.handle(
+    IpcChannels.CLEAR_BROWSING_DATA,
+    async (event, options: { cookies: boolean; cache: boolean }) => {
+      await getViews(event.sender)?.clearBrowsingData(options);
+    },
+  );
+
+  ipcMain.handle(IpcChannels.GET_SITE_INFO, (event, url: string) => {
+    return describeSite(event.sender.session, url);
+  });
+
+  ipcMain.handle(IpcChannels.CLEAR_SITE_DATA, async (event, origin: string) => {
+    await clearSite(event.sender.session, origin);
+  });
+
+  ipcMain.handle(
+    IpcChannels.SET_SITE_PERMISSIONS,
+    (event, list: Array<SitePermission & { origin: string }>) => {
+      setSitePermissions(event.sender.session, Array.isArray(list) ? list : []);
+    },
+  );
+
+  ipcMain.on(
+    IpcChannels.SIDEBAR_EDGE,
+    (event, phase: SidebarEdgePhase) => {
+      const owner = BrowserWindow.fromWebContents(event.sender);
+      const win = owner ?? BrowserWindow.getAllWindows()[0];
+      if (!win || event.sender.id === win.webContents.id) return;
+      win.webContents.send(IpcChannels.SIDEBAR_EDGE, phase);
+    },
+  );
+
+  ipcMain.on(IpcChannels.SIDEBAR_STATE, (event, snapshot: SidebarSnapshot) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || event.sender.id !== win.webContents.id) return;
+    sendSidebarState(win, snapshot);
+  });
+
+  ipcMain.on(IpcChannels.SIDEBAR_ACTION, (event, action: SidebarAction) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || event.sender.id === win.webContents.id) return;
+    win.webContents.send(IpcChannels.SIDEBAR_ACTION, action);
+  });
+
+  ipcMain.handle(IpcChannels.PLACE_CHROME, (event, request: ChromeOverlayPlace) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win) placeChromeOverlay(win, request);
+  });
+
+  ipcMain.on(IpcChannels.CHROME_STATE, (event, snapshot: ChromeSnapshot) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || event.sender.id !== win.webContents.id) return;
+    sendChromeState(win, snapshot);
+  });
+
+  ipcMain.on(IpcChannels.CHROME_ACTION, (event, action: ChromeAction) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || event.sender.id === win.webContents.id) return;
+    win.webContents.send(IpcChannels.CHROME_ACTION, action);
+  });
+}
+
+export function wireViewEvents(
+  views: ViewManager,
+  getWindow: () => BrowserWindow | null,
+): void {
+  views.setUpdateListener((event) => {
+    const win = getWindow();
+    win?.webContents.send(IpcChannels.TAB_UPDATED, event);
+  });
+
+  views.setNewWindowListener((url) => {
+    const win = getWindow();
+    win?.webContents.send(IpcChannels.NEW_WINDOW_REQUEST, { url });
+  });
+}
+
+const downloadSessions = new WeakSet<Session>();
+
+export function registerDownloadHandler(
+  ses: Session,
+  getWindow: () => BrowserWindow | null,
+): void {
+  if (downloadSessions.has(ses)) return;
+  downloadSessions.add(ses);
+  ses.on('will-download', (_event, item, webContents) => {
+    const id = `${Date.now()}-${item.getFilename()}`;
+
+    const emit = (state: 'progressing' | 'completed' | 'cancelled' | 'interrupted') => {
+      const owner = BrowserWindow.fromWebContents(webContents) ?? getWindow();
+      if (!owner || owner.isDestroyed()) return;
+      owner.webContents.send(IpcChannels.DOWNLOAD_UPDATED, {
+        id,
+        filename: item.getFilename(),
+        url: item.getURL(),
+        state,
+        receivedBytes: item.getReceivedBytes(),
+        totalBytes: item.getTotalBytes(),
+        savePath: item.getSavePath() || undefined,
+      });
+    };
+
+    emit('progressing');
+    item.on('updated', (_e, state) => {
+      if (state === 'progressing') emit('progressing');
+      if (state === 'interrupted') emit('interrupted');
+    });
+    item.once('done', (_e, state) => {
+      if (state === 'completed') emit('completed');
+      else if (state === 'cancelled') emit('cancelled');
+      else emit('interrupted');
+    });
+  });
+}

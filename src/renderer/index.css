@@ -1,0 +1,120 @@
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap');
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+  --color-surface-0: #0c0d0f;
+  --color-surface-1: #121316;
+  --color-surface-2: #18191c;
+  --color-surface-3: #222326;
+  --color-surface-4: #2a2b2e;
+
+  --color-line: #2e2f33;
+  --color-line-soft: #222326;
+
+  --color-ink: #f5f6f7;
+  --color-ink-soft: #c8cbd0;
+  --color-ink-faint: #8d9198;
+
+  --color-accent: #ffffff;
+  --color-accent-dim: #222326;
+  --color-accent-glow: rgb(255 255 255 / 0.14);
+
+  --color-danger: #ff5d6c;
+  --color-danger-dim: #3a151b;
+
+  --color-warn: #f0b429;
+}
+
+@layer base {
+  * {
+    border-color: var(--color-line);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    overflow: hidden;
+    background: var(--color-surface-0);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.35;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  button,
+  input {
+    font: inherit;
+  }
+
+  ::selection {
+    background: var(--color-accent-glow);
+    color: var(--color-ink);
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--color-ink-faint) 40%, transparent);
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--color-ink-faint) 70%, transparent);
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@layer utilities {
+  .drag-region {
+    -webkit-app-region: drag;
+  }
+
+  .no-drag {
+    -webkit-app-region: no-drag;
+  }
+
+  .chrome-blur {
+    background: var(--color-surface-1);
+  }
+
+  .sidebar-glass {
+    background: color-mix(in srgb, var(--color-surface-1) 62%, transparent);
+    backdrop-filter: blur(28px) saturate(1.2);
+    -webkit-backdrop-filter: blur(28px) saturate(1.2);
+  }
+
+  .load-shine {
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      var(--color-accent) 28%,
+      color-mix(in srgb, #fff 72%, var(--color-accent)) 50%,
+      var(--color-accent) 72%,
+      transparent 100%
+    );
+    animation: load-shine 1.05s ease-in-out infinite;
+  }
+}
+
+@keyframes load-shine {
+  from {
+    transform: translateX(-140%);
+  }
+  to {
+    transform: translateX(280%);
+  }
+}

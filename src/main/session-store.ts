@@ -1,0 +1,27 @@
+import { app } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { SessionSnapshot } from '../shared/types';
+
+function sessionPath(): string {
+  return path.join(app.getPath('userData'), 'tradeos-session.json');
+}
+
+export function saveSession(snapshot: SessionSnapshot): void {
+  const file = sessionPath();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(snapshot, null, 2), 'utf8');
+}
+
+export function loadSession(): SessionSnapshot | null {
+  const file = sessionPath();
+  try {
+    if (!fs.existsSync(file)) return null;
+    const raw = fs.readFileSync(file, 'utf8');
+    const data = JSON.parse(raw) as SessionSnapshot;
+    if (data?.version !== 1) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}

@@ -1,0 +1,976 @@
+import { create } from 'zustand';
+import { createJSONStorage, persist } from 'zustand/middleware';
+import {
+  HOME_URL,
+  NEW_TAB_URL,
+  WORKSPACE_META,
+  addressBarValue,
+  isHomeUrl,
+  isShellUrl,
+  isSiteSettingsUrl,
+  type DownloadEvent,
+  type Favorite,
+  type HistoryEntry,
+  type QuoteSymbol,
+  type SessionSnapshot,
+  type SiteInfoAnchor,
+  type SitePermission,
+  type TabMenuState,
+  type TabState,
+  type WatchlistItem,
+  type WorkspaceId,
+  type WorkspaceState,
+} from '../../shared/types';
+
+function memoryStorage(): Storage {
+  const data = new Map<string, string>();
+  return {
+    get length() {
+      return data.size;
+    },
+    clear: () => data.clear(),
+    getItem: (key) => data.get(key) ?? null,
+    key: (index) => [...data.keys()][index] ?? null,
+    removeItem: (key) => {
+      data.delete(key);
+    },
+    setItem: (key, value) => {
+      data.set(key, value);
+    },
+  };
+}
+
+const DEFAULT_BOOKMARKS: { title: string; url: string }[] = [
+  { title: 'pump.fun', url: 'https://pump.fun/' },
+  { title: 'axiom.trade', url: 'https://axiom.trade/' },
+  { title: 'padre.gg', url: 'https://trade.padre.gg/' },
+  { title: 'gmgn.ai', url: 'https://gmgn.ai/r/roxxsol' },
+  { title: 'fomo.family', url: 'https://fomo.family/r/Roxx_Sol' },
+  { title: 'dexscreener.com', url: 'https://dexscreener.com/' },
+  { title: 'app.moby.win', url: 'https://app.moby.win/' },
+  { title: 'x.com', url: 'https://x.com/home' },
+];
+/** Defaults shipped before this version stay put. Later versions only add new ones. */
+const BOOKMARK_SEED_VERSION = 2;
+
+function uid(prefix = 'id'): string {
+  return `${prefix}_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`;
+}
+
+function createTab(url: string, title = 'New Tab'): TabState {
+  const home = isHomeUrl(url);
+  return {
+    id: uid('tab'),
+    title: home ? 'Home' : isSiteSettingsUrl(url) ? 'Site settings' : title,
+    url,
+    favicon: null,
+    isLoading: !isShellUrl(url),
+    canGoBack: false,
+    canGoForward: false,
+  };
+}
+
+function createWorkspace(id: WorkspaceId): WorkspaceState {
+  const meta = WORKSPACE_META[id];
+  const tab = createTab(HOME_URL, 'Home');
+  return {
+    id,
+    name: meta.name,
+    tabs: [tab],
+    activeTabId: tab.id,
+    splitEnabled: false,
+    secondaryTabId: null,
+    splitRatio: 0.5,
+  };
+}
+
+function initialWorkspaces(): Record<WorkspaceId, WorkspaceState> {
+  return {
+    solana: createWorkspace('solana'),
+    memecoins: createWorkspace('memecoins'),
+    research: createWorkspace('research'),
+    social: createWorkspace('social'),
+  };
+}
+
+export interface PageHoldShot {
+  side: 'full' | 'left' | 'right';
+  url: string;
+}
+
+export interface BrowserStore {
+  workspaces: Record<WorkspaceId, WorkspaceState>;
+  activeWorkspaceId: WorkspaceId;
+  compactMode: boolean;
+  commandPaletteOpen: boolean;
+  bookmarksBar: boolean;
+  tabBar: boolean;
+  sidebarTransparent: boolean;
+  cryptoPrices: boolean;
+  topBarPrices: boolean;
+  topBarCoins: QuoteSymbol[];
+  sidebarStyle: 'slide' | 'clean';
+  customizeOpen: boolean;
+  browserPanel:
+    | null
+    | 'history'
+    | 'downloads'
+    | 'bookmarks'
+    | 'settings'
+    | 'about'
+    | 'clear-data'
+    | 'extensions';
+  findOpen: boolean;
+  pageZoom: number;
+  pageHold: PageHoldShot[];
+  downloads: DownloadEvent[];
+  favorites: Favorite[];
+  bookmarksSeeded: boolean;
+  bookmarkSeedVersion: number;
+  history: HistoryEntry[];
+  watchlist: WatchlistItem[];
+  hydrated: boolean;
+  addressDraft: string;
+  showContractActions: boolean;
+  tabMenu: TabMenuState | null;
+  extensionsMenu: { x: number; y: number } | null;
+  extensionsEpoch: number;
+  mutedOrigins: string[];
+  omnibox: { x: number; y: number; width: number; index: number } | null;
+  quote: { symbol: QuoteSymbol; x: number; bottom: number } | null;
+  siteInfo: SiteInfoAnchor | null;
+  sitePerms: Record<string, SitePermission>;
+  /** Wallet fills the sidebar only. The open page stays where it is. */
+  sidebarWallet: boolean;
+
+  setHydrated: (v: boolean) => void;
+  setActiveWorkspace: (id: WorkspaceId) => void;
+  toggleCompactMode: () => void;
+  setCommandPaletteOpen: (open: boolean) => void;
+  toggleBookmarksBar: () => void;
+  toggleTabBar: () => void;
+  toggleSidebarTransparent: () => void;
+  toggleCryptoPrices: () => void;
+  toggleTopBarPrices: () => void;
+  toggleTopBarCoin: (symbol: QuoteSymbol) => void;
+  setSidebarStyle: (style: 'slide' | 'clean') => void;
+  setCustomizeOpen: (open: boolean) => void;
+  setBrowserPanel: (panel: BrowserStore['browserPanel']) => void;
+  openBrowserPanel: (panel: NonNullable<BrowserStore['browserPanel']>) => void;
+  setFindOpen: (open: boolean) => void;
+  setPageZoom: (zoom: number) => void;
+  setPageHold: (shots: PageHoldShot[]) => void;
+  pushDownload: (event: DownloadEvent) => void;
+  setAddressDraft: (value: string) => void;
+  setShowContractActions: (show: boolean) => void;
+  setSitePermission: (origin: string, patch: Partial<SitePermission>) => void;
+  resetSiteNotifications: (origin: string) => void;
+
+  getActiveWorkspace: () => WorkspaceState;
+  getActiveTab: () => TabState | null;
+
+  addTab: (url?: string) => TabState;
+  closeTab: (tabId: string) => string | null;
+  setActiveTab: (tabId: string) => void;
+  updateTab: (tabId: string, patch: Partial<TabState>) => void;
+  toggleSplit: () => void;
+  setSecondaryTab: (tabId: string | null) => void;
+  setSplitRatio: (ratio: number) => void;
+  setTabMenu: (menu: TabMenuState | null) => void;
+  setExtensionsMenu: (menu: { x: number; y: number } | null) => void;
+  bumpExtensions: () => void;
+  insertTabAfter: (tabId: string, spec?: { url?: string; title?: string; favicon?: string | null }) => TabState | null;
+  togglePinned: (tabId: string) => void;
+  toggleTabMuted: (tabId: string) => boolean;
+  toggleOriginMuted: (origin: string) => void;
+  assignNewGroup: (tabId: string) => void;
+  closeTabRange: (tabId: string, mode: 'other' | 'above' | 'below') => void;
+  hibernateOthers: (tabId: string) => void;
+  splitBeside: (tabId: string) => void;
+
+  addFavorite: (title: string, url: string, favicon?: string | null) => void;
+  removeFavorite: (id: string) => void;
+  addHistory: (title: string, url: string, favicon?: string | null) => void;
+  clearHistory: () => void;
+  addWatchlist: (address: string, label?: string) => void;
+  removeWatchlist: (id: string) => void;
+
+  applySession: (snapshot: SessionSnapshot) => void;
+  toSession: () => SessionSnapshot;
+}
+
+const windowParams =
+  typeof window === 'undefined' ? new URLSearchParams() : new URLSearchParams(window.location.search);
+const chromePanel = windowParams.get('panel') === 'chrome';
+const incognitoWindow = windowParams.get('incognito') === '1';
+const freshWindow = windowParams.get('fresh') === '1';
+const persistName = freshWindow
+  ? `tradeos-window-${windowParams.get('wid') || 'fresh'}`
+  : 'tradeos-browser-v4';
+const freshHasState =
+  freshWindow && typeof sessionStorage !== 'undefined' && sessionStorage.getItem(persistName) !== null;
+
+export const useBrowserStore = create<BrowserStore>()(
+  persist(
+    (set, get) => ({
+      workspaces: initialWorkspaces(),
+      activeWorkspaceId: 'solana',
+      compactMode: true,
+      commandPaletteOpen: false,
+      bookmarksBar: false,
+      tabBar: false,
+      sidebarTransparent: true,
+      cryptoPrices: true,
+      topBarPrices: true,
+      topBarCoins: ['SOL', 'BTC', 'ETH'],
+      sidebarStyle: 'slide',
+      customizeOpen: false,
+      browserPanel: null,
+      findOpen: false,
+      pageZoom: 1,
+      pageHold: [],
+      downloads: [],
+      favorites: [],
+      bookmarksSeeded: false,
+      bookmarkSeedVersion: 0,
+      history: [],
+      watchlist: [],
+      hydrated: false,
+      addressDraft: '',
+      showContractActions: false,
+      tabMenu: null,
+      extensionsMenu: null,
+      extensionsEpoch: 0,
+      mutedOrigins: [],
+      omnibox: null,
+      quote: null,
+      siteInfo: null,
+      sitePerms: {},
+      sidebarWallet: false,
+
+      setHydrated: (v) => set({ hydrated: v }),
+      setActiveWorkspace: (id) => {
+        if (id === 'memecoins') {
+          set({ sidebarWallet: true });
+          return;
+        }
+        const ws = get().workspaces[id];
+        const tab = ws.tabs.find((item) => item.id === ws.activeTabId);
+        set({
+          activeWorkspaceId: id,
+          sidebarWallet: false,
+          showContractActions: false,
+          addressDraft: tab && !isHomeUrl(tab.url) ? addressBarValue(tab.url) : '',
+        });
+      },
+      toggleCompactMode: () => set((s) => ({ compactMode: !s.compactMode })),
+      setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
+      toggleBookmarksBar: () => set((s) => ({ bookmarksBar: !s.bookmarksBar })),
+      toggleTabBar: () => set((s) => ({ tabBar: !s.tabBar })),
+      toggleSidebarTransparent: () => set((s) => ({ sidebarTransparent: !s.sidebarTransparent })),
+      toggleCryptoPrices: () => set((s) => ({ cryptoPrices: !s.cryptoPrices })),
+      toggleTopBarPrices: () => set((s) => ({ topBarPrices: !s.topBarPrices })),
+      toggleTopBarCoin: (symbol) =>
+        set((s) => ({
+          topBarCoins: s.topBarCoins.includes(symbol)
+            ? s.topBarCoins.filter((item) => item !== symbol)
+            : [...s.topBarCoins, symbol],
+        })),
+      setSidebarStyle: (sidebarStyle) =>
+        set({
+          sidebarStyle,
+          sidebarWallet: sidebarStyle === 'clean' ? false : get().sidebarWallet,
+        }),
+      setCustomizeOpen: (open) => set({ customizeOpen: open }),
+      setBrowserPanel: (panel) => set({ browserPanel: panel }),
+      openBrowserPanel: (browserPanel) =>
+        set({
+          browserPanel,
+          commandPaletteOpen: false,
+          tabMenu: null,
+          extensionsMenu: null,
+          omnibox: null,
+          quote: null,
+        }),
+      setFindOpen: (open) => set({ findOpen: open }),
+      setPageZoom: (pageZoom) => set({ pageZoom }),
+      setPageHold: (pageHold) => set({ pageHold }),
+      pushDownload: (event) =>
+        set((s) => ({
+          downloads: [event, ...s.downloads.filter((item) => item.id !== event.id)].slice(0, 40),
+        })),
+      setAddressDraft: (value) => set({ addressDraft: value }),
+      setShowContractActions: (show) => set({ showContractActions: show }),
+      setSitePermission: (origin, patch) =>
+        set((s) => {
+          const current = s.sitePerms[origin] ?? {
+            notifications: 'allow' as const,
+            fingerprint: true,
+            thirdParty: false,
+          };
+          return { sitePerms: { ...s.sitePerms, [origin]: { ...current, ...patch } } };
+        }),
+      resetSiteNotifications: (origin) =>
+        set((s) => {
+          const current = s.sitePerms[origin] ?? {
+            notifications: 'allow' as const,
+            fingerprint: true,
+            thirdParty: false,
+          };
+          return { sitePerms: { ...s.sitePerms, [origin]: { ...current, notifications: 'ask' } } };
+        }),
+
+      getActiveWorkspace: () => get().workspaces[get().activeWorkspaceId],
+
+      getActiveTab: () => {
+        const ws = get().getActiveWorkspace();
+        return ws.tabs.find((t) => t.id === ws.activeTabId) ?? null;
+      },
+
+      addTab: (url) => {
+        const wsId = get().activeWorkspaceId;
+        const tab = createTab(url ?? NEW_TAB_URL, 'Home');
+        set((s) => {
+          const ws = s.workspaces[wsId];
+          return {
+            workspaces: {
+              ...s.workspaces,
+              [wsId]: {
+                ...ws,
+                tabs: [...ws.tabs, tab],
+                activeTabId: tab.id,
+              },
+            },
+            addressDraft: addressBarValue(tab.url),
+            showContractActions: false,
+          };
+        });
+        return tab;
+      },
+
+      closeTab: (tabId) => {
+        const wsId = get().activeWorkspaceId;
+        const ws = get().workspaces[wsId];
+        if (ws.tabs.length <= 1) {
+          const tab = createTab(NEW_TAB_URL, 'Home');
+          set((s) => ({
+            workspaces: {
+              ...s.workspaces,
+              [wsId]: {
+                ...ws,
+                tabs: [tab],
+                activeTabId: tab.id,
+                secondaryTabId:
+                  ws.secondaryTabId === tabId ? null : ws.secondaryTabId,
+                splitEnabled:
+                  ws.secondaryTabId === tabId ? false : ws.splitEnabled,
+              },
+            },
+            addressDraft: addressBarValue(tab.url),
+          }));
+          return tab.id;
+        }
+
+        const idx = ws.tabs.findIndex((t) => t.id === tabId);
+        const nextTabs = ws.tabs.filter((t) => t.id !== tabId);
+        let nextActive = ws.activeTabId;
+        if (ws.activeTabId === tabId) {
+          const fallback = nextTabs[Math.max(0, idx - 1)] ?? nextTabs[0];
+          nextActive = fallback?.id ?? null;
+        }
+
+        set((s) => ({
+          workspaces: {
+            ...s.workspaces,
+            [wsId]: {
+              ...ws,
+              tabs: nextTabs,
+              activeTabId: nextActive,
+              secondaryTabId:
+                ws.secondaryTabId === tabId ? null : ws.secondaryTabId,
+              splitEnabled:
+                ws.secondaryTabId === tabId ? false : ws.splitEnabled,
+            },
+          },
+          addressDraft: addressBarValue(
+            nextTabs.find((t) => t.id === nextActive)?.url ?? '',
+          ),
+        }));
+
+        return nextActive;
+      },
+
+      setActiveTab: (tabId) => {
+        const wsId = get().activeWorkspaceId;
+        const tab = get().workspaces[wsId].tabs.find((t) => t.id === tabId);
+        set((s) => ({
+          workspaces: {
+            ...s.workspaces,
+            [wsId]: {
+              ...s.workspaces[wsId],
+              activeTabId: tabId,
+              tabs: s.workspaces[wsId].tabs.map((item) =>
+                item.id === tabId && item.hibernated ? { ...item, hibernated: false } : item,
+              ),
+            },
+          },
+          addressDraft: addressBarValue(tab?.url ?? ''),
+          showContractActions: false,
+        }));
+      },
+
+      updateTab: (tabId, patch) => {
+        set((s) => {
+          const nextWorkspaces = { ...s.workspaces };
+          for (const id of Object.keys(nextWorkspaces) as WorkspaceId[]) {
+            const ws = nextWorkspaces[id];
+            const idx = ws.tabs.findIndex((t) => t.id === tabId);
+            if (idx === -1) continue;
+            const tabs = [...ws.tabs];
+            tabs[idx] = { ...tabs[idx], ...patch };
+            nextWorkspaces[id] = { ...ws, tabs };
+          }
+          const active = s.getActiveTab();
+          const addressDraft =
+            active?.id === tabId && patch.url !== undefined
+              ? addressBarValue(patch.url)
+              : s.addressDraft;
+          return { workspaces: nextWorkspaces, addressDraft };
+        });
+      },
+
+      toggleSplit: () => {
+        const wsId = get().activeWorkspaceId;
+        set((s) => {
+          const ws = s.workspaces[wsId];
+          if (ws.splitEnabled) {
+            return {
+              workspaces: {
+                ...s.workspaces,
+                [wsId]: {
+                  ...ws,
+                  splitEnabled: false,
+                  secondaryTabId: null,
+                },
+              },
+            };
+          }
+          const other =
+            ws.tabs.find((t) => t.id !== ws.activeTabId) ?? null;
+          let secondaryTabId = other?.id ?? null;
+          let tabs = ws.tabs;
+          if (!secondaryTabId) {
+            const tab = createTab(NEW_TAB_URL, 'Home');
+            tabs = [...ws.tabs, tab];
+            secondaryTabId = tab.id;
+          }
+          return {
+            workspaces: {
+              ...s.workspaces,
+              [wsId]: {
+                ...ws,
+                tabs,
+                splitEnabled: true,
+                secondaryTabId,
+              },
+            },
+          };
+        });
+      },
+
+      setSecondaryTab: (tabId) => {
+        const wsId = get().activeWorkspaceId;
+        set((s) => ({
+          workspaces: {
+            ...s.workspaces,
+            [wsId]: {
+              ...s.workspaces[wsId],
+              secondaryTabId: tabId,
+              splitEnabled: Boolean(tabId),
+            },
+          },
+        }));
+      },
+
+      setSplitRatio: (ratio) => {
+        const wsId = get().activeWorkspaceId;
+        const clamped = Math.min(0.8, Math.max(0.2, ratio));
+        set((s) => ({
+          workspaces: {
+            ...s.workspaces,
+            [wsId]: { ...s.workspaces[wsId], splitRatio: clamped },
+          },
+        }));
+      },
+
+      setTabMenu: (tabMenu) =>
+        set(
+          tabMenu
+            ? { tabMenu, commandPaletteOpen: false, browserPanel: null, extensionsMenu: null }
+            : { tabMenu: null },
+        ),
+      setExtensionsMenu: (extensionsMenu) =>
+        set(
+          extensionsMenu
+            ? {
+                extensionsMenu,
+                commandPaletteOpen: false,
+                browserPanel: null,
+                tabMenu: null,
+                omnibox: null,
+                quote: null,
+              }
+            : { extensionsMenu: null },
+        ),
+      bumpExtensions: () => set((s) => ({ extensionsEpoch: s.extensionsEpoch + 1 })),
+
+      insertTabAfter: (tabId, spec) => {
+        const wsId = get().activeWorkspaceId;
+        const ws = get().workspaces[wsId];
+        const index = ws.tabs.findIndex((tab) => tab.id === tabId);
+        if (index < 0) return null;
+        const url = spec?.url ?? NEW_TAB_URL;
+        const tab = createTab(url, spec?.title ?? 'Home');
+        if (spec?.favicon) tab.favicon = spec.favicon;
+        if (spec?.title && !isHomeUrl(url)) tab.title = spec.title;
+        const tabs = [...ws.tabs];
+        tabs.splice(index + 1, 0, tab);
+        set((s) => ({
+          workspaces: {
+            ...s.workspaces,
+            [wsId]: { ...s.workspaces[wsId], tabs, activeTabId: tab.id },
+          },
+          addressDraft: addressBarValue(tab.url),
+          showContractActions: false,
+        }));
+        return tab;
+      },
+
+      togglePinned: (tabId) => {
+        const wsId = get().activeWorkspaceId;
+        set((s) => {
+          const ws = s.workspaces[wsId];
+          const tabs = ws.tabs.map((tab) =>
+            tab.id === tabId ? { ...tab, pinned: !tab.pinned } : tab,
+          );
+          const pinned = tabs.filter((tab) => tab.pinned);
+          const rest = tabs.filter((tab) => !tab.pinned);
+          return {
+            workspaces: {
+              ...s.workspaces,
+              [wsId]: { ...ws, tabs: [...pinned, ...rest] },
+            },
+          };
+        });
+      },
+
+      toggleTabMuted: (tabId) => {
+        const wsId = get().activeWorkspaceId;
+        const current = get().workspaces[wsId].tabs.find((tab) => tab.id === tabId);
+        let origin: string | null = null;
+        if (current && !isHomeUrl(current.url)) {
+          try {
+            origin = new URL(current.url).origin;
+          } catch {
+            origin = null;
+          }
+        }
+        const siteOn = origin != null && get().mutedOrigins.includes(origin);
+        if (current && siteOn && origin) {
+          const keep = origin;
+          set((s) => {
+            const workspaces = { ...s.workspaces };
+            for (const id of Object.keys(workspaces) as WorkspaceId[]) {
+              const ws = workspaces[id];
+              workspaces[id] = {
+                ...ws,
+                tabs: ws.tabs.map((tab) => {
+                  try {
+                    if (new URL(tab.url).origin !== keep) return tab;
+                  } catch {
+                    return tab;
+                  }
+                  return { ...tab, muted: tab.id !== tabId };
+                }),
+              };
+            }
+            return {
+              mutedOrigins: s.mutedOrigins.filter((item) => item !== keep),
+              workspaces,
+            };
+          });
+          return false;
+        }
+        const next = !current?.muted;
+        set((s) => ({
+          workspaces: {
+            ...s.workspaces,
+            [wsId]: {
+              ...s.workspaces[wsId],
+              tabs: s.workspaces[wsId].tabs.map((tab) =>
+                tab.id === tabId ? { ...tab, muted: next } : tab,
+              ),
+            },
+          },
+        }));
+        return next;
+      },
+
+      toggleOriginMuted: (origin) => {
+        set((s) => {
+          const on = s.mutedOrigins.includes(origin);
+          const mutedOrigins = on
+            ? s.mutedOrigins.filter((item) => item !== origin)
+            : [...s.mutedOrigins, origin];
+          const workspaces = { ...s.workspaces };
+          for (const id of Object.keys(workspaces) as WorkspaceId[]) {
+            const ws = workspaces[id];
+            workspaces[id] = {
+              ...ws,
+              tabs: ws.tabs.map((tab) => {
+                try {
+                  if (new URL(tab.url).origin !== origin) return tab;
+                } catch {
+                  return tab;
+                }
+                return { ...tab, muted: !on };
+              }),
+            };
+          }
+          return { mutedOrigins, workspaces };
+        });
+      },
+
+      assignNewGroup: (tabId) => {
+        const wsId = get().activeWorkspaceId;
+        const current = get().workspaces[wsId].tabs.find((tab) => tab.id === tabId);
+        if (!current) return;
+        const title = isHomeUrl(current.url) ? 'New group' : current.title || 'New group';
+        const groupId = uid('grp');
+        set((s) => ({
+          workspaces: {
+            ...s.workspaces,
+            [wsId]: {
+              ...s.workspaces[wsId],
+              tabs: s.workspaces[wsId].tabs.map((tab) =>
+                tab.id === tabId ? { ...tab, groupId, groupTitle: title.slice(0, 28) } : tab,
+              ),
+            },
+          },
+        }));
+      },
+
+      closeTabRange: (tabId, mode) => {
+        const wsId = get().activeWorkspaceId;
+        const ws = get().workspaces[wsId];
+        const index = ws.tabs.findIndex((tab) => tab.id === tabId);
+        if (index < 0) return;
+        const drop = new Set(
+          ws.tabs
+            .filter((tab, itemIndex) => {
+              if (tab.pinned || tab.id === tabId) return false;
+              if (mode === 'above') return itemIndex < index;
+              if (mode === 'below') return itemIndex > index;
+              return true;
+            })
+            .map((tab) => tab.id),
+        );
+        if (drop.size === 0) return;
+        let tabs = ws.tabs.filter((tab) => !drop.has(tab.id));
+        if (tabs.length === 0) tabs = [createTab(NEW_TAB_URL, 'Home')];
+        const activeStill = tabs.some((tab) => tab.id === ws.activeTabId);
+        const activeTabId = activeStill ? ws.activeTabId : tabId;
+        const secondaryGone = ws.secondaryTabId != null && !tabs.some((tab) => tab.id === ws.secondaryTabId);
+        const active = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
+        set((s) => ({
+          workspaces: {
+            ...s.workspaces,
+            [wsId]: {
+              ...ws,
+              tabs,
+              activeTabId: active?.id ?? null,
+              secondaryTabId: secondaryGone ? null : ws.secondaryTabId,
+              splitEnabled: secondaryGone ? false : ws.splitEnabled,
+            },
+          },
+          addressDraft: addressBarValue(active?.url ?? ''),
+        }));
+      },
+
+      hibernateOthers: (tabId) => {
+        const wsId = get().activeWorkspaceId;
+        const tab = get().workspaces[wsId].tabs.find((item) => item.id === tabId);
+        set((s) => ({
+          workspaces: {
+            ...s.workspaces,
+            [wsId]: {
+              ...s.workspaces[wsId],
+              activeTabId: tabId,
+              tabs: s.workspaces[wsId].tabs.map((item) => ({
+                ...item,
+                hibernated: item.id !== tabId,
+              })),
+            },
+          },
+          addressDraft: addressBarValue(tab?.url ?? ''),
+          showContractActions: false,
+        }));
+      },
+
+      splitBeside: (tabId) => {
+        const wsId = get().activeWorkspaceId;
+        const ws = get().workspaces[wsId];
+        const index = ws.tabs.findIndex((tab) => tab.id === tabId);
+        if (index < 0) return;
+        const extra = createTab(NEW_TAB_URL, 'Home');
+        const tabs = [...ws.tabs];
+        tabs.splice(index + 1, 0, extra);
+        set((s) => ({
+          workspaces: {
+            ...s.workspaces,
+            [wsId]: {
+              ...ws,
+              tabs,
+              activeTabId: tabId,
+              secondaryTabId: extra.id,
+              splitEnabled: true,
+            },
+          },
+          addressDraft: addressBarValue(ws.tabs[index]?.url ?? ''),
+        }));
+      },
+
+      addFavorite: (title, url, favicon = null) => {
+        if (!url || isHomeUrl(url)) return;
+        const fav: Favorite = {
+          id: uid('fav'),
+          title,
+          url,
+          favicon,
+          workspaceId: get().activeWorkspaceId,
+          createdAt: Date.now(),
+        };
+        set((s) => ({
+          favorites: [fav, ...s.favorites.filter((f) => f.url !== url)].slice(0, 12),
+        }));
+      },
+
+      removeFavorite: (id) =>
+        set((s) => ({ favorites: s.favorites.filter((f) => f.id !== id) })),
+
+      addHistory: (title, url, favicon = null) => {
+        if (!url || url === 'about:blank' || isHomeUrl(url)) return;
+        set((s) => {
+          const previous = s.history.find((item) => item.url === url);
+          const entry: HistoryEntry = {
+            id: previous?.id ?? uid('hist'),
+            title: title || previous?.title || url,
+            url,
+            visitedAt: Date.now(),
+            workspaceId: get().activeWorkspaceId,
+            visits: (previous?.visits ?? (previous ? 1 : 0)) + 1,
+            favicon: favicon || previous?.favicon || null,
+          };
+          return {
+            history: [entry, ...s.history.filter((item) => item.url !== url)].slice(0, 300),
+          };
+        });
+      },
+
+      clearHistory: () => set({ history: [] }),
+
+      addWatchlist: (address, label) => {
+        const item: WatchlistItem = {
+          id: uid('wl'),
+          address,
+          label: label || address.slice(0, 6) + '…' + address.slice(-4),
+          createdAt: Date.now(),
+        };
+        set((s) => ({
+          watchlist: [
+            item,
+            ...s.watchlist.filter((w) => w.address !== address),
+          ].slice(0, 100),
+        }));
+      },
+
+      removeWatchlist: (id) =>
+        set((s) => ({ watchlist: s.watchlist.filter((w) => w.id !== id) })),
+
+      applySession: (snapshot) => {
+        set({
+          workspaces: snapshot.workspaces,
+          activeWorkspaceId: snapshot.activeWorkspaceId,
+          compactMode: snapshot.compactMode,
+          favorites: snapshot.favorites,
+          history: snapshot.history,
+          watchlist: snapshot.watchlist,
+        });
+      },
+
+      toSession: () => {
+        const s = get();
+        return {
+          version: 1 as const,
+          workspaces: s.workspaces,
+          activeWorkspaceId: s.activeWorkspaceId,
+          compactMode: s.compactMode,
+          favorites: s.favorites,
+          history: s.history,
+          watchlist: s.watchlist,
+          savedAt: Date.now(),
+        };
+      },
+    }),
+    {
+      name: persistName,
+      storage: createJSONStorage(() =>
+        chromePanel || incognitoWindow
+          ? memoryStorage()
+          : freshWindow
+            ? sessionStorage
+            : localStorage,
+      ),
+      partialize: (s) => ({
+        workspaces: s.workspaces,
+        activeWorkspaceId: s.activeWorkspaceId,
+        compactMode: s.compactMode,
+        bookmarksBar: s.bookmarksBar,
+        tabBar: s.tabBar,
+        sidebarTransparent: s.sidebarTransparent,
+        cryptoPrices: s.cryptoPrices,
+        topBarPrices: s.topBarPrices,
+        topBarCoins: s.topBarCoins,
+        sidebarStyle: s.sidebarStyle,
+        mutedOrigins: s.mutedOrigins,
+        sitePerms: s.sitePerms,
+        favorites: s.favorites,
+        bookmarksSeeded: s.bookmarksSeeded,
+        bookmarkSeedVersion: s.bookmarkSeedVersion,
+        history: s.history,
+        watchlist: s.watchlist,
+      }),
+      onRehydrateStorage: () => (state) => {
+        if (!state) return;
+        if (chromePanel) {
+          state.setHydrated(true);
+          return;
+        }
+        if (incognitoWindow) {
+          const openUrl = windowParams.get('open');
+          if (openUrl && /^https?:\/\//i.test(openUrl)) {
+            const ws = state.workspaces[state.activeWorkspaceId];
+            const tab = ws.tabs[0];
+            if (tab) {
+              let title = openUrl;
+              try {
+                title = new URL(openUrl).hostname;
+              } catch {
+                title = openUrl;
+              }
+              state.updateTab(tab.id, { url: openUrl, title, isLoading: true });
+              state.setAddressDraft(openUrl);
+            }
+          }
+          state.setHydrated(true);
+          return;
+        }
+        if (freshWindow && !freshHasState) {
+          try {
+            const raw = localStorage.getItem('tradeos-browser-v4');
+            const parsed = raw
+              ? (JSON.parse(raw) as {
+                  state?: {
+                    favorites?: Favorite[];
+                    bookmarksSeeded?: boolean;
+                    bookmarkSeedVersion?: number;
+                    history?: HistoryEntry[];
+                    bookmarksBar?: boolean;
+                    tabBar?: boolean;
+                    sidebarTransparent?: boolean;
+                    cryptoPrices?: boolean;
+                    topBarPrices?: boolean;
+                    topBarCoins?: QuoteSymbol[];
+                    sidebarStyle?: 'slide' | 'clean';
+                    watchlist?: WatchlistItem[];
+                    sitePerms?: Record<string, SitePermission>;
+                  };
+                })
+              : null;
+            const data = parsed?.state;
+            if (data) {
+              if (Array.isArray(data.favorites)) state.favorites = data.favorites;
+              if (typeof data.bookmarksSeeded === 'boolean') state.bookmarksSeeded = data.bookmarksSeeded;
+              if (typeof data.bookmarkSeedVersion === 'number') state.bookmarkSeedVersion = data.bookmarkSeedVersion;
+              if (Array.isArray(data.history)) state.history = data.history;
+              if (typeof data.bookmarksBar === 'boolean') state.bookmarksBar = data.bookmarksBar;
+              if (typeof data.tabBar === 'boolean') state.tabBar = data.tabBar;
+              if (typeof data.sidebarTransparent === 'boolean') state.sidebarTransparent = data.sidebarTransparent;
+              if (typeof data.cryptoPrices === 'boolean') state.cryptoPrices = data.cryptoPrices;
+              if (typeof data.topBarPrices === 'boolean') state.topBarPrices = data.topBarPrices;
+              if (Array.isArray(data.topBarCoins)) {
+                state.topBarCoins = data.topBarCoins.filter(
+                  (symbol): symbol is QuoteSymbol => symbol === 'SOL' || symbol === 'BTC' || symbol === 'ETH',
+                );
+              }
+              if (data.sidebarStyle === 'slide' || data.sidebarStyle === 'clean') state.sidebarStyle = data.sidebarStyle;
+              if (Array.isArray(data.watchlist)) state.watchlist = data.watchlist;
+              if (data.sitePerms && typeof data.sitePerms === 'object') state.sitePerms = data.sitePerms;
+            }
+          } catch {
+            // The main profile can be missing on a first launch.
+          }
+          const openUrl = windowParams.get('open');
+          if (openUrl && /^https?:\/\//i.test(openUrl)) {
+            const ws = state.workspaces[state.activeWorkspaceId];
+            const tab = ws.tabs[0];
+            if (tab) {
+              let title = openUrl;
+              try {
+                title = new URL(openUrl).hostname;
+              } catch {
+                title = openUrl;
+              }
+              state.updateTab(tab.id, { url: openUrl, title, isLoading: true });
+              state.setAddressDraft(openUrl);
+            }
+            state.setHydrated(true);
+            return;
+          }
+        }
+        const ws = state.workspaces[state.activeWorkspaceId];
+        const home = ws.tabs.find((t) => isHomeUrl(t.url));
+        if (home) {
+          if (ws.activeTabId !== home.id) state.setActiveTab(home.id);
+          else state.setAddressDraft('');
+        } else {
+          state.addTab(HOME_URL);
+        }
+        const seenSeed = state.bookmarkSeedVersion || (state.bookmarksSeeded ? 1 : 0);
+        if (seenSeed < BOOKMARK_SEED_VERSION) {
+          const catalog = seenSeed < 1 ? DEFAULT_BOOKMARKS : DEFAULT_BOOKMARKS.slice(4);
+          const have = new Set(state.favorites.map((fav) => fav.url));
+          const missing = catalog
+            .filter((item) => !have.has(item.url))
+            .map((item) => ({
+              id: uid('fav'),
+              title: item.title,
+              url: item.url,
+              favicon: null,
+              workspaceId: 'solana' as WorkspaceId,
+              createdAt: Date.now(),
+            }));
+          const favorites = [...state.favorites, ...missing].slice(0, 12);
+          queueMicrotask(() => {
+            useBrowserStore.setState({
+              favorites,
+              bookmarksSeeded: true,
+              bookmarkSeedVersion: BOOKMARK_SEED_VERSION,
+            });
+          });
+        }
+        state.setHydrated(true);
+      },
+    },
+  ),
+);

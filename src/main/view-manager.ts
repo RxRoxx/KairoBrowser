@@ -1,0 +1,695 @@
+import {
+  BrowserWindow,
+  dialog,
+  session,
+  webContents,
+  WebContentsView,
+  type BrowserWindowConstructorOptions,
+  type HandlerDetails,
+  type Rectangle,
+  type Session,
+  type WebContents,
+} from 'electron';
+import path from 'node:path';
+import { attachNavigationGuards } from './security';
+import { armWebStore, chromeUserAgent, claimWebStoreNavigation, ensureWebStore, finishWebStore, firefoxUserAgent, injectWebStore, isGoogleSignIn, isWebStore, presentFor, presentGoogle, releaseIdentity, releaseWebStore, userAgentFor } from './webstore';
+import { raiseChromeOverlay } from './chrome-overlay';
+import { raiseExtensionPopup } from './extension-popup';
+import { syncExtensionPage } from './extensions';
+import { raiseSidebarOverlay } from './sidebar-overlay';
+import {
+  paneBounds,
+  type ContentBounds,
+  type SplitLayout,
+  type TabNavigationEvent,
+} from '../shared/types';
+
+type TabUpdateListener = (event: TabNavigationEvent) => void;
+type NewWindowListener = (url: string) => void;
+type EdgeListener = (phase: 'enter' | 'away') => void;
+
+const EDGE_PROBE = `(() => {
+  if (window.__tradeosEdge) return;
+  window.__tradeosEdge = true;
+  let zone = '';
+  document.addEventListener('mousemove', (event) => {
+    const next = event.clientX <= 40 ? 'enter' : event.clientX >= 280 ? 'away' : 'band';
+    if (next === zone) return;
+    zone = next;
+    if (next === 'band') return;
+    console.info('tradeos-edge:' + next);
+  }, true);
+})()`;
+
+const DISMISS_PROBE = `(() => {
+  if (window.__tradeosDismiss) return;
+  window.__tradeosDismiss = true;
+  document.addEventListener('pointerdown', () => {
+    console.info('tradeos-dismiss');
+  }, true);
+})()`;
+
+const scrollbarKeys = new WeakMap<WebContents, string>();
+
+/** Thin overlay scrollbar for pages, including search results. */
+const PAGE_SCROLLBAR_CSS = `
+html, body {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(150, 150, 150, 0.45) transparent;
+}
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(150, 150, 150, 0.4);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(150, 150, 150, 0.7);
+}
+`;
+
+interface ManagedView {
+  id: string;
+  view: WebContentsView;
+  favicon: string | null;
+}
+
+function isPageUrl(url: string): boolean {
+  return (
+    url === 'about:blank' ||
+    url.startsWith('http://') ||
+    url.startsWith('https://') ||
+    url.startsWith('chrome-extension://')
+  );
+}
+
+function clampPopup(raw: string | undefined, fallback: number, min: number, max: number): number {
+  const value = raw ? Number(raw) : fallback;
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
+}
+
+function pickFavicon(favicons: string[]): string | null {
+  const list = favicons.filter((url) => typeof url === 'string' && url.length > 0);
+  const raster = list.find((url) =>
+    /^(?:data:image\/(?:png|jpeg|webp|gif|x-icon|vnd\.microsoft\.icon))|\.(?:png|jpe?g|webp|gif|ico)(?:$|[?#])/i.test(url),
+  );
+  return raster ?? list.find((url) => !/^data:image\/svg/i.test(url)) ?? list[0] ?? null;
+}
+
+const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
+const googlePresented = new WeakSet<WebContents>();
+
+export class ViewManager {
+  private views = new Map<string, ManagedView>();
+  private window: BrowserWindow | null = null;
+  private onUpdate: TabUpdateListener | null = null;
+  private onNewWindow: NewWindowListener | null = null;
+  private onEdge: EdgeListener | null = null;
+  private onDismiss: (() => void) | null = null;
+  private attachedIds = new Set<string>();
+  constructor(private ses: Session = session.defaultSession) {}
+
+  attachWindow(win: BrowserWindow): void {
+    this.window = win;
+  }
+
+  setUpdateListener(listener: TabUpdateListener): void {
+    this.onUpdate = listener;
+  }
+
+  setNewWindowListener(listener: NewWindowListener): void {
+    this.onNewWindow = listener;
+  }
+
+  setEdgeListener(listener: EdgeListener): void {
+    this.onEdge = listener;
+  }
+
+  setDismissListener(listener: () => void): void {
+    this.onDismiss = listener;
+  }
+
+  createTab(tabId: string, url: string): void {
+    if (this.views.has(tabId) || !this.window) return;
+
+    const view = new WebContentsView({
+      webPreferences: {
+        preload: path.join(__dirname, 'guest-preload.cjs'),
+        session: this.ses,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        webSecurity: true,
+        backgroundThrottling: false,
+      },
+    });
+
+    view.setBackgroundColor('#ffffff');
+    view.webContents.setUserAgent(chromeUserAgent());
+    armWebStore(view.webContents, url);
+    attachNavigationGuards(view.webContents);
+    this.bindViewEvents(tabId, view);
+
+    view.webContents.setWindowOpenHandler((details) => this.openHandler(details));
+
+    this.views.set(tabId, { id: tabId, view, favicon: null });
+
+    if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('chrome-extension://')) {
+      void this.loadGuest(view.webContents, url).catch(() => {
+        this.emitUpdate(tabId);
+      });
+    }
+  }
+
+  /** Login buttons call window.open and then read the result from that window. */
+  private openHandler(
+    details: HandlerDetails,
+  ):
+    | { action: 'deny' }
+    | {
+        action: 'allow';
+        overrideBrowserWindowOptions: BrowserWindowConstructorOptions;
+        createWindow: (options: BrowserWindowConstructorOptions) => WebContents;
+      } {
+    const url = details.url;
+    const page =
+      url === 'about:blank' ||
+      url.startsWith('http://') ||
+      url.startsWith('https://') ||
+      url.startsWith('chrome-extension://');
+    if (!page) return { action: 'deny' };
+
+    if (this.shouldPopup(details)) {
+      const size = this.popupBounds(details.features);
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          x: size.x,
+          y: size.y,
+          width: size.width,
+          height: size.height,
+          show: true,
+          autoHideMenuBar: true,
+          backgroundColor: '#ffffff',
+        },
+        createWindow: (options) => {
+          const child = new BrowserWindow(options);
+          child.setMenuBarVisibility(false);
+          this.prepareAuthWindow(child, details);
+          return child.webContents;
+        },
+      };
+    }
+
+    if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('chrome-extension://')) {
+      this.onNewWindow?.(url);
+    }
+    return { action: 'deny' };
+  }
+
+  private shouldPopup(details: HandlerDetails): boolean {
+    if (details.disposition === 'new-window') return true;
+    if (details.postBody) return true;
+    if (!details.url || details.url === 'about:blank') return true;
+    if (/(?:^|,)\s*(?:width|height|popup|innerWidth|innerHeight)\s*(?:=|,|$)/i.test(details.features || '')) return true;
+    const name = details.frameName || '';
+    return Boolean(name) && name !== '_blank' && name !== '_self' && name !== '_top' && name !== '_parent';
+  }
+
+  private popupBounds(features: string): { x: number; y: number; width: number; height: number } {
+    const width = clampPopup(/width=(\d+)/i.exec(features)?.[1], 500, 360, 1100);
+    const height = clampPopup(/height=(\d+)/i.exec(features)?.[1], 680, 420, 1000);
+    const area = this.window && !this.window.isDestroyed() ? this.window.getBounds() : { x: 80, y: 80, width: 1280, height: 800 };
+    return {
+      x: Math.round(area.x + Math.max(0, (area.width - width) / 2)),
+      y: Math.round(area.y + Math.max(0, (area.height - height) / 2)),
+      width,
+      height,
+    };
+  }
+
+  private prepareAuthWindow(child: BrowserWindow, details: HandlerDetails): void {
+    if (child.isDestroyed()) return;
+    const wc = child.webContents;
+    wc.setUserAgent(chromeUserAgent());
+    let restarted = false;
+    const referrer = details.referrer?.url ? details.referrer : undefined;
+    wc.on('will-navigate', (event, url) => {
+      if (!isPageUrl(url)) {
+        event.preventDefault();
+        return;
+      }
+      if (isGoogleSignIn(url)) {
+        this.useGoogleAgent(event, wc, url, referrer);
+        return;
+      }
+      if (restarted || details.postBody) return;
+      restarted = true;
+      event.preventDefault();
+      presentFor(wc, url);
+      if (wc.isDestroyed()) return;
+      void wc.loadURL(url, referrer ? { userAgent: userAgentFor(url), httpReferrer: referrer } : { userAgent: userAgentFor(url) });
+    });
+    wc.on('will-redirect', (event, url) => {
+      if (!isPageUrl(url)) {
+        event.preventDefault();
+        return;
+      }
+      this.useGoogleAgent(event, wc, url, referrer);
+    });
+    wc.setWindowOpenHandler((next) => this.openHandler(next));
+  }
+
+  private useGoogleAgent(
+    event: { preventDefault: () => void },
+    wc: WebContents,
+    url: string,
+    referrer?: HandlerDetails['referrer'],
+  ): void {
+    if (!isGoogleSignIn(url) || googlePresented.has(wc) || wc.isDestroyed()) return;
+    googlePresented.add(wc);
+    event.preventDefault();
+    void presentGoogle(wc).then(() => {
+      if (wc.isDestroyed()) return;
+      void wc.loadURL(
+        url,
+        referrer?.url ? { userAgent: firefoxUserAgent(), httpReferrer: referrer } : { userAgent: firefoxUserAgent() },
+      );
+    });
+  }
+
+  private loadGuest(wc: WebContents, url: string): Promise<void> {
+    presentFor(wc, url);
+    if (wc.isDestroyed()) return Promise.resolve();
+    const ready = isGoogleSignIn(url) ? presentGoogle(wc) : ensureWebStore(wc, url);
+    if (isGoogleSignIn(url)) googlePresented.add(wc);
+    return ready.then(() => {
+      if (wc.isDestroyed()) return undefined;
+      return wc.loadURL(url, { userAgent: userAgentFor(url) });
+    });
+  }
+
+  destroyTab(tabId: string): void {
+    const managed = this.views.get(tabId);
+    if (!managed) return;
+
+    this.detach(tabId);
+    this.views.delete(tabId);
+    try {
+      const wc = managed.view.webContents;
+      if (!wc.isDestroyed()) wc.close();
+    } catch {
+      // already destroyed
+    }
+  }
+
+  navigate(tabId: string, url: string): void {
+    const managed = this.views.get(tabId);
+    if (!managed) return;
+    if (!url.startsWith('http://') && !url.startsWith('https://') && !url.startsWith('chrome-extension://')) return;
+    armWebStore(managed.view.webContents, url);
+    void this.loadGuest(managed.view.webContents, url).catch(() => {
+      this.emitUpdate(tabId);
+    });
+  }
+
+  goBack(tabId: string): void {
+    const wc = this.views.get(tabId)?.view.webContents;
+    if (wc?.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
+  }
+
+  goForward(tabId: string): void {
+    const wc = this.views.get(tabId)?.view.webContents;
+    if (wc?.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
+  }
+
+  setAudioMuted(tabId: string, muted: boolean): void {
+    const wc = this.views.get(tabId)?.view.webContents;
+    if (!wc || wc.isDestroyed()) return;
+    wc.setAudioMuted(muted);
+  }
+
+  reload(tabId: string, hard = false): void {
+    const wc = this.views.get(tabId)?.view.webContents;
+    if (!wc) return;
+    if (hard) wc.reloadIgnoringCache();
+    else wc.reload();
+  }
+
+  stop(tabId: string): void {
+    this.views.get(tabId)?.view.webContents.stop();
+  }
+
+  focusTab(tabId: string): void {
+    const managed = this.views.get(tabId);
+    if (!managed) return;
+    managed.view.webContents.focus();
+  }
+
+  private chromeHold = false;
+  private chromeEpoch = 0;
+  private foregroundId: string | null = null;
+  private lastHttp: { id: number; url: string } | null = null;
+
+  private notePage(wc: WebContents, url: string): void {
+    if (wc.isDestroyed() || !/^https?:/i.test(url)) return;
+    this.lastHttp = { id: wc.id, url };
+  }
+
+  activePage(): { id: number; url: string } | null {
+    const ordered = this.foregroundId ? [this.foregroundId, ...this.attachedIds, ...this.views.keys()] : [...this.attachedIds, ...this.views.keys()];
+    const seen = new Set<string>();
+    for (const id of ordered) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const wc = this.views.get(id)?.view.webContents;
+      if (!wc || wc.isDestroyed()) continue;
+      const url = wc.getURL();
+      if (/^https?:/i.test(url)) return { id: wc.id, url };
+    }
+    if (!this.lastHttp) return null;
+    const wc = webContents.fromId(this.lastHttp.id);
+    if (!wc || wc.isDestroyed()) return null;
+    const url = wc.getURL();
+    return /^https?:/i.test(url) ? { id: wc.id, url } : null;
+  }
+
+  setChromeHold(hold: boolean, epoch: number): void {
+    if (epoch < this.chromeEpoch) return;
+    this.chromeEpoch = epoch;
+    this.chromeHold = hold;
+    for (const id of this.attachedIds) {
+      this.views.get(id)?.view.setVisible(!hold);
+    }
+  }
+
+  applyLayout(layout: SplitLayout): void {
+    if (!this.window) return;
+    if (this.chromeHold) {
+      for (const id of this.attachedIds) {
+        this.views.get(id)?.view.setVisible(false);
+      }
+      raiseExtensionPopup(this.window);
+      return;
+    }
+
+    const { bounds, enabled, primaryTabId, secondaryTabId, ratio } = layout;
+    this.foregroundId = primaryTabId || secondaryTabId || null;
+    const nextAttached = new Set<string>();
+
+    if (enabled && primaryTabId && secondaryTabId) {
+      this.attach(primaryTabId);
+      this.attach(secondaryTabId);
+      this.setBounds(primaryTabId, paneBounds(bounds, 'left', ratio));
+      this.setBounds(secondaryTabId, paneBounds(bounds, 'right', ratio));
+      nextAttached.add(primaryTabId);
+      nextAttached.add(secondaryTabId);
+    } else if (enabled && primaryTabId) {
+      this.attach(primaryTabId);
+      this.setBounds(primaryTabId, paneBounds(bounds, 'left', ratio));
+      nextAttached.add(primaryTabId);
+    } else if (enabled && secondaryTabId) {
+      this.attach(secondaryTabId);
+      this.setBounds(secondaryTabId, paneBounds(bounds, 'right', ratio));
+      nextAttached.add(secondaryTabId);
+    } else if (primaryTabId) {
+      this.attach(primaryTabId);
+      this.setBounds(primaryTabId, bounds);
+      nextAttached.add(primaryTabId);
+    }
+
+    for (const id of [...this.attachedIds]) {
+      if (!nextAttached.has(id)) this.detach(id);
+    }
+    for (const id of nextAttached) {
+      this.views.get(id)?.view.setVisible(true);
+    }
+
+    raiseSidebarOverlay(this.window);
+    raiseChromeOverlay(this.window);
+    raiseExtensionPopup(this.window);
+  }
+
+  async captureTab(tabId: string): Promise<string | null> {
+    const wc = this.loadedWebContents(tabId);
+    if (!wc) return null;
+    try {
+      const image = await wc.capturePage();
+      if (image.isEmpty()) return null;
+      return image.toDataURL();
+    } catch {
+      return null;
+    }
+  }
+
+  loadedWebContents(tabId: string): WebContents | null {
+    const wc = this.views.get(tabId)?.view.webContents;
+    if (!wc || wc.isDestroyed()) return null;
+    const url = wc.getURL();
+    if (url.startsWith('http://') || url.startsWith('https://')) return wc;
+    return null;
+  }
+
+  zoom(tabId: string, direction: 'in' | 'out' | 'reset'): number | null {
+    const wc = this.loadedWebContents(tabId);
+    if (!wc) return null;
+    if (direction === 'reset') {
+      wc.setZoomFactor(1);
+      return 1;
+    }
+    const current = wc.getZoomFactor();
+    const index = ZOOM_STEPS.findIndex((step) => step >= current - 0.01);
+    const nextIndex =
+      direction === 'in'
+        ? Math.min(ZOOM_STEPS.length - 1, Math.max(0, index) + 1)
+        : Math.max(0, (index < 0 ? ZOOM_STEPS.length : index) - 1);
+    const factor = ZOOM_STEPS[nextIndex] ?? 1;
+    wc.setZoomFactor(factor);
+    return factor;
+  }
+
+  zoomFactor(tabId: string): number | null {
+    const wc = this.loadedWebContents(tabId);
+    return wc ? wc.getZoomFactor() : null;
+  }
+
+  find(tabId: string, text: string): boolean {
+    const wc = this.loadedWebContents(tabId);
+    if (!wc) return false;
+    if (!text) {
+      wc.stopFindInPage('clearSelection');
+      return true;
+    }
+    wc.findInPage(text);
+    return true;
+  }
+
+  stopFind(tabId: string): boolean {
+    const wc = this.loadedWebContents(tabId);
+    if (!wc) return false;
+    wc.stopFindInPage('clearSelection');
+    return true;
+  }
+
+  print(tabId: string): boolean {
+    const wc = this.loadedWebContents(tabId);
+    if (!wc) return false;
+    wc.print();
+    return true;
+  }
+
+  async savePage(tabId: string): Promise<void> {
+    const wc = this.loadedWebContents(tabId);
+    const win = this.window;
+    if (!wc || !win) return;
+    const result = await dialog.showSaveDialog(win, {
+      defaultPath: `${wc.getTitle() || 'page'}.html`,
+      filters: [{ name: 'Web page', extensions: ['html'] }],
+    });
+    if (result.canceled || !result.filePath) return;
+    await wc.savePage(result.filePath, 'HTMLComplete');
+  }
+
+  toggleDevTools(tabId: string | null, shell: WebContents): void {
+    const wc = tabId ? this.loadedWebContents(tabId) : null;
+    const target = wc ?? shell;
+    if (target.isDevToolsOpened()) target.closeDevTools();
+    else target.openDevTools({ mode: 'detach' });
+  }
+
+  async clearBrowsingData(options: { cookies: boolean; cache: boolean }): Promise<void> {
+    if (options.cache) await this.ses.clearCache();
+    if (options.cookies) await this.ses.clearStorageData({ storages: ['cookies'] });
+  }
+
+  hideAll(): void {
+    for (const id of [...this.attachedIds]) this.detach(id);
+  }
+
+  getTabSnapshot(tabId: string): TabNavigationEvent | null {
+    const managed = this.views.get(tabId);
+    if (!managed) return null;
+    return this.snapshot(tabId, managed.view);
+  }
+
+  destroyAll(): void {
+    for (const id of [...this.views.keys()]) this.destroyTab(id);
+  }
+
+  private attach(tabId: string): void {
+    const managed = this.views.get(tabId);
+    if (!managed || !this.window || this.attachedIds.has(tabId)) return;
+    this.window.contentView.addChildView(managed.view);
+    this.attachedIds.add(tabId);
+  }
+
+  private detach(tabId: string): void {
+    if (!this.attachedIds.has(tabId)) return;
+    this.attachedIds.delete(tabId);
+    const managed = this.views.get(tabId);
+    const win = this.window;
+    if (!managed || !win || win.isDestroyed()) return;
+    try {
+      win.contentView.removeChildView(managed.view);
+    } catch {
+      // The view is already destroyed while the window is closing.
+    }
+  }
+
+  private setBounds(tabId: string, bounds: ContentBounds): void {
+    const managed = this.views.get(tabId);
+    if (!managed) return;
+    const rect: Rectangle = {
+      x: Math.round(bounds.x),
+      y: Math.round(bounds.y),
+      width: Math.max(0, Math.round(bounds.width)),
+      height: Math.max(0, Math.round(bounds.height)),
+    };
+    managed.view.setBounds(rect);
+  }
+
+  private bindViewEvents(tabId: string, view: WebContentsView): void {
+    const wc = view.webContents;
+    const emit = () => this.emitUpdate(tabId);
+
+    wc.on('page-title-updated', emit);
+    wc.on('page-favicon-updated', (_e, favicons) => {
+      const managed = this.views.get(tabId);
+      if (!managed || !this.onUpdate) return;
+      managed.favicon = pickFavicon(favicons);
+      this.onUpdate(this.snapshot(tabId, managed.view));
+    });
+    wc.on('did-start-loading', emit);
+    wc.on('did-stop-loading', emit);
+    wc.on('did-navigate', emit);
+    wc.on('did-navigate-in-page', emit);
+    wc.on('will-navigate', (event, url) => {
+      if (claimWebStoreNavigation(wc, url)) {
+        event.preventDefault();
+        return;
+      }
+      armWebStore(wc, url);
+      if (!isGoogleSignIn(url) && !isWebStore(url)) releaseIdentity(wc);
+      if (!isGoogleSignIn(url)) googlePresented.delete(wc);
+      if (!isGoogleSignIn(url)) presentFor(wc, url);
+      this.useGoogleAgent(event, wc, url);
+    });
+    wc.on('will-redirect', (event, url) => {
+      if (claimWebStoreNavigation(wc, url)) {
+        event.preventDefault();
+        return;
+      }
+      armWebStore(wc, url);
+      if (!isGoogleSignIn(url) && !isWebStore(url)) releaseIdentity(wc);
+      if (!isGoogleSignIn(url)) googlePresented.delete(wc);
+      if (!isGoogleSignIn(url)) presentFor(wc, url);
+      this.useGoogleAgent(event, wc, url);
+    });
+    wc.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
+      if (!isMainFrame) return;
+      if (!isInPlace) {
+        const managed = this.views.get(tabId);
+        if (managed) managed.favicon = null;
+      }
+      this.notePage(wc, url);
+      syncExtensionPage(wc.id, url);
+    });
+    wc.on('did-navigate', (_event, url) => {
+      this.notePage(wc, url);
+      syncExtensionPage(wc.id, url);
+      armWebStore(wc, url);
+      if (!isGoogleSignIn(url) && googlePresented.has(wc)) googlePresented.delete(wc);
+      releaseWebStore(wc);
+    });
+    wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      if (!isMainFrame) return;
+      this.notePage(wc, url);
+      syncExtensionPage(wc.id, url);
+      injectWebStore(wc);
+    });
+    wc.on('did-fail-load', emit);
+    const armEdge = () => {
+      void wc.executeJavaScript(EDGE_PROBE).catch(() => undefined);
+      void wc.executeJavaScript(DISMISS_PROBE).catch(() => undefined);
+      void wc
+        .insertCSS(PAGE_SCROLLBAR_CSS)
+        .then((key) => {
+          const previous = scrollbarKeys.get(wc);
+          scrollbarKeys.set(wc, key);
+          if (previous && previous !== key) {
+            void wc.removeInsertedCSS(previous).catch(() => undefined);
+          }
+        })
+        .catch(() => undefined);
+    };
+    wc.on('dom-ready', armEdge);
+    wc.on('did-finish-load', () => {
+      armEdge();
+      finishWebStore(wc);
+      injectWebStore(wc);
+    });
+    wc.on('console-message', (details, _level, message) => {
+      const text = details.message || message || '';
+      if (text.includes('tradeos-edge:enter')) this.onEdge?.('enter');
+      else if (text.includes('tradeos-edge:away')) this.onEdge?.('away');
+      else if (text.includes('tradeos-dismiss')) this.onDismiss?.();
+    });
+    wc.on('before-mouse-event', (_event, mouse) => {
+      if (mouse.type === 'mouseDown') this.onDismiss?.();
+    });
+
+    wc.on('render-process-gone', () => {
+      this.onUpdate?.({
+        ...this.snapshot(tabId, view),
+        title: 'Crashed',
+        isLoading: false,
+      });
+    });
+  }
+
+  private emitUpdate(tabId: string): void {
+    const managed = this.views.get(tabId);
+    if (!managed || !this.onUpdate) return;
+    this.onUpdate(this.snapshot(tabId, managed.view));
+  }
+
+  private snapshot(tabId: string, view: WebContentsView): TabNavigationEvent {
+    const wc = view.webContents;
+    return {
+      tabId,
+      url: wc.getURL() || 'about:blank',
+      title: wc.getTitle() || 'New Tab',
+      favicon: this.views.get(tabId)?.favicon ?? null,
+      isLoading: wc.isLoading(),
+      canGoBack: wc.navigationHistory.canGoBack(),
+      canGoForward: wc.navigationHistory.canGoForward(),
+    };
+  }
+}
