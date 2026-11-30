@@ -344,10 +344,10 @@ export function AppMenu({
         onClick={() => setSubmenu('tools')}
       />
       <Divider />
-      <Row icon={Info} label="About KairoOs" onMouseEnter={closeSub} onClick={() => openPanel('about')} />
+      <Row icon={Info} label="About KairoBrowser" onMouseEnter={closeSub} onClick={() => openPanel('about')} />
       <Row
         icon={Palette}
-        label="Customize KairoOs"
+        label="Customize KairoBrowser"
         onMouseEnter={closeSub}
         onClick={() =>
           run(() => {

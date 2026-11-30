@@ -1,20 +1,20 @@
 {
-  "name": "tradeos",
-  "productName": "KairoOs",
+  "name": "kairobrowser",
+  "productName": "KairoBrowser",
   "version": "0.1.0",
   "private": true,
-  "description": "Browser desktop minimalista para traders de crypto (DuckDuckGo) — Fase 1",
+  "description": "KairoBrowser, a fast private desktop browser for traders",
   "keywords": [
     "electron",
     "crypto",
     "browser",
     "solana",
-    "tradeos"
+    "kairobrowser"
   ],
   "license": "GPL-3.0-only",
   "author": {
-    "name": "KairoOs",
-    "email": "dev@tradeos.local"
+    "name": "KairoBrowser",
+    "email": "dev@kairobrowser.local"
   },
   "main": ".vite/build/main.cjs",
   "scripts": {

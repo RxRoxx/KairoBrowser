@@ -1,4 +1,6 @@
 import { app, BrowserWindow, session, WebContentsView, type Session, type WebContents } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
 import started from 'electron-squirrel-startup';
 import { createMainWindow } from './main/window';
 import { ViewManager } from './main/view-manager';
@@ -21,6 +23,12 @@ import { chromeUserAgent } from './main/webstore';
 
 if (started) {
   app.quit();
+}
+
+const nextProfile = path.join(app.getPath('appData'), 'KairoBrowser');
+const previousProfile = path.join(app.getPath('appData'), 'KairoOs');
+if (!fs.existsSync(nextProfile) && fs.existsSync(previousProfile)) {
+  app.setPath('userData', previousProfile);
 }
 
 app.commandLine.appendSwitch('silent-debugger-extension-api');

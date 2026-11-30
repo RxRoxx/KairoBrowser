@@ -286,20 +286,27 @@ export const WORKSPACE_META: Record<
 };
 
 /** Página inicial interna. Não é carregada num WebContentsView. */
-export const HOME_URL = 'tradeos://home';
+export const HOME_URL = 'kairobrowser://home';
 
 /** Página de extensões, desenhada na shell como a homepage. */
-export const EXTENSIONS_URL = 'tradeos://extensions';
+export const EXTENSIONS_URL = 'kairobrowser://extensions';
 
 /** Definições de um site, desenhadas na shell. */
-export const SITE_SETTINGS_URL = 'tradeos://site';
+export const SITE_SETTINGS_URL = 'kairobrowser://site';
+
+/** Tabs saved before the rename still use the old scheme. */
+function shellUrl(url: string): string {
+  return url.replace(/^tradeos:\/\//, 'kairobrowser://');
+}
 
 export function isHomeUrl(url: string | null | undefined): boolean {
-  return url === HOME_URL;
+  return Boolean(url) && shellUrl(url as string) === HOME_URL;
 }
 
 export function isSiteSettingsUrl(url: string | null | undefined): boolean {
-  return Boolean(url && (url === SITE_SETTINGS_URL || url.startsWith(`${SITE_SETTINGS_URL}?`)));
+  if (!url) return false;
+  const next = shellUrl(url);
+  return next === SITE_SETTINGS_URL || next.startsWith(`${SITE_SETTINGS_URL}?`);
 }
 
 export function siteSettingsOrigin(url: string): string {
@@ -321,7 +328,9 @@ export function siteOrigin(url: string): string {
 }
 
 export function isShellUrl(url: string | null | undefined): boolean {
-  return url === HOME_URL || url === EXTENSIONS_URL || isSiteSettingsUrl(url);
+  if (!url) return false;
+  const next = shellUrl(url);
+  return next === HOME_URL || next === EXTENSIONS_URL || isSiteSettingsUrl(url);
 }
 
 /** O que a barra de endereço mostra para um URL de tab. */

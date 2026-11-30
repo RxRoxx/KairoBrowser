@@ -1,8 +1,8 @@
-import type { TradeOSApi } from '../../preload';
+import type { KairoBrowserApi } from '../../preload';
 import type { SiteSecurity } from '../../shared/types';
 import { siteOrigin } from '../../shared/types';
 
-const stub: TradeOSApi = {
+const stub: KairoBrowserApi = {
   createTab: async () => null,
   destroyTab: async () => undefined,
   navigate: async () => undefined,
@@ -101,10 +101,10 @@ const stub: TradeOSApi = {
   platform: 'linux',
 };
 
-export function getApi(): TradeOSApi {
-  return window.tradeOS ?? stub;
+export function getApi(): KairoBrowserApi {
+  return window.kairoBrowser ?? stub;
 }
 
 export function isElectron(): boolean {
-  return typeof window !== 'undefined' && Boolean(window.tradeOS);
+  return typeof window !== 'undefined' && Boolean(window.kairoBrowser);
 }

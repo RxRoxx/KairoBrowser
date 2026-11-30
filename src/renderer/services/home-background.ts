@@ -1,11 +1,13 @@
 import gaze from '../assets/home/gaze.jpg';
 import red from '../assets/home/red.jpg';
 
-const DB_NAME = 'tradeos-home';
+const DB_NAME = 'kairobrowser-home';
+const LEGACY_DB = 'tradeos-home';
 const STORE = 'background';
 const KEY = 'image';
 const LEGACY_KEY = 'tradeos-home-bg';
-const PREFS_KEY = 'tradeos-home-prefs';
+const PREFS_KEY = 'kairobrowser-home-prefs';
+const LEGACY_PREFS = 'tradeos-home-prefs';
 
 export const HOME_BACKGROUNDS = [
   { id: 'gaze', src: gaze },
@@ -25,7 +27,11 @@ export function homeBackgroundSrc(id: string | null | undefined): string | null 
 
 export function readHomePrefs(): HomePrefs {
   try {
-    const raw = localStorage.getItem(PREFS_KEY);
+    let raw = localStorage.getItem(PREFS_KEY);
+    if (!raw) {
+      raw = localStorage.getItem(LEGACY_PREFS);
+      if (raw) localStorage.setItem(PREFS_KEY, raw);
+    }
     if (!raw) return { preset: null, showBrand: true };
     const parsed = JSON.parse(raw) as Partial<HomePrefs>;
     const preset = homeBackgroundSrc(parsed.preset) ? (parsed.preset as HomeBackgroundId) : null;
@@ -78,20 +84,45 @@ export async function saveHomeBackground(file: Blob): Promise<string> {
   return URL.createObjectURL(file);
 }
 
-export async function loadHomeBackground(): Promise<string | null> {
-  try {
-    const db = await openDb();
-    const blob = await new Promise<Blob | null>((resolve, reject) => {
+function readStoredImage(name: string): Promise<Blob | null> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(name, 1);
+    request.onupgradeneeded = () => {
+      if (name === DB_NAME && !request.result.objectStoreNames.contains(STORE)) {
+        request.result.createObjectStore(STORE);
+      }
+    };
+    request.onerror = () => reject(request.error ?? new Error('indexedDB'));
+    request.onsuccess = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(STORE)) {
+        db.close();
+        resolve(null);
+        return;
+      }
       const tx = db.transaction(STORE, 'readonly');
-      const request = tx.objectStore(STORE).get(KEY);
-      request.onsuccess = () => {
-        const value: unknown = request.result;
+      const get = tx.objectStore(STORE).get(KEY);
+      get.onsuccess = () => {
+        const value: unknown = get.result;
+        db.close();
         resolve(value instanceof Blob ? value : null);
       };
-      request.onerror = () => reject(request.error ?? new Error('indexedDB'));
-      tx.onerror = () => reject(tx.error ?? new Error('indexedDB'));
-    });
-    db.close();
+      get.onerror = () => {
+        db.close();
+        reject(get.error ?? new Error('indexedDB'));
+      };
+    };
+  });
+}
+
+export async function loadHomeBackground(): Promise<string | null> {
+  try {
+    let blob = await readStoredImage(DB_NAME);
+    if (!blob && indexedDB.databases) {
+      const known = await indexedDB.databases();
+      if (known.some((db) => db.name === LEGACY_DB)) blob = await readStoredImage(LEGACY_DB);
+      if (blob) await saveHomeBackground(blob);
+    }
     if (blob) return URL.createObjectURL(blob);
   } catch {
     // Fall back to a background saved before this store existed.

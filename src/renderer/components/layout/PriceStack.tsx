@@ -129,7 +129,7 @@ export function PriceStack({
           className="flex h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-[11px] text-ink-soft hover:bg-surface-2 hover:text-ink"
         >
           <XMark />
-          <span className="truncate">KairoOsBrowser</span>
+          <span className="truncate">KairoBrowser</span>
         </button>
         <button
           type="button"

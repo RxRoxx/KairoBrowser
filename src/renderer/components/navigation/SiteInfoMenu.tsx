@@ -201,7 +201,7 @@ export function SiteInfoMenu({ url, placed = false }: { url: string; placed?: bo
       <>
         <div className="space-y-4 px-4 py-3 text-[13px] leading-5 text-ink-soft">
           <p>
-            When fingerprinting protection is enabled, KairoOs adds noise to certain browser features to make it harder
+            When fingerprinting protection is enabled, KairoBrowser adds noise to certain browser features to make it harder
             for sites to track and profile you.
           </p>
           <p>

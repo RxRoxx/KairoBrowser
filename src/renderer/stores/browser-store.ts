@@ -204,9 +204,18 @@ const windowParams =
 const chromePanel = windowParams.get('panel') === 'chrome';
 const incognitoWindow = windowParams.get('incognito') === '1';
 const freshWindow = windowParams.get('fresh') === '1';
+const PERSIST_KEY = 'kairobrowser-browser-v4';
+try {
+  if (typeof localStorage !== 'undefined' && localStorage.getItem(PERSIST_KEY) === null) {
+    const previous = localStorage.getItem('tradeos-browser-v4');
+    if (previous !== null) localStorage.setItem(PERSIST_KEY, previous);
+  }
+} catch {
+  // A missing store just starts from the defaults.
+}
 const persistName = freshWindow
-  ? `tradeos-window-${windowParams.get('wid') || 'fresh'}`
-  : 'tradeos-browser-v4';
+  ? `kairobrowser-window-${windowParams.get('wid') || 'fresh'}`
+  : PERSIST_KEY;
 const freshHasState =
   freshWindow && typeof sessionStorage !== 'undefined' && sessionStorage.getItem(persistName) !== null;
 
@@ -877,7 +886,7 @@ export const useBrowserStore = create<BrowserStore>()(
         }
         if (freshWindow && !freshHasState) {
           try {
-            const raw = localStorage.getItem('tradeos-browser-v4');
+            const raw = localStorage.getItem(PERSIST_KEY);
             const parsed = raw
               ? (JSON.parse(raw) as {
                   state?: {

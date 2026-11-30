@@ -29,23 +29,23 @@ type NewWindowListener = (url: string) => void;
 type EdgeListener = (phase: 'enter' | 'away') => void;
 
 const EDGE_PROBE = `(() => {
-  if (window.__tradeosEdge) return;
-  window.__tradeosEdge = true;
+  if (window.__kairoBrowserEdge) return;
+  window.__kairoBrowserEdge = true;
   let zone = '';
   document.addEventListener('mousemove', (event) => {
     const next = event.clientX <= 40 ? 'enter' : event.clientX >= 280 ? 'away' : 'band';
     if (next === zone) return;
     zone = next;
     if (next === 'band') return;
-    console.info('tradeos-edge:' + next);
+    console.info('kairobrowser-edge:' + next);
   }, true);
 })()`;
 
 const DISMISS_PROBE = `(() => {
-  if (window.__tradeosDismiss) return;
-  window.__tradeosDismiss = true;
+  if (window.__kairoBrowserDismiss) return;
+  window.__kairoBrowserDismiss = true;
   document.addEventListener('pointerdown', () => {
-    console.info('tradeos-dismiss');
+    console.info('kairobrowser-dismiss');
   }, true);
 })()`;
 
@@ -657,9 +657,9 @@ export class ViewManager {
     });
     wc.on('console-message', (details, _level, message) => {
       const text = details.message || message || '';
-      if (text.includes('tradeos-edge:enter')) this.onEdge?.('enter');
-      else if (text.includes('tradeos-edge:away')) this.onEdge?.('away');
-      else if (text.includes('tradeos-dismiss')) this.onDismiss?.();
+      if (text.includes('kairobrowser-edge:enter')) this.onEdge?.('enter');
+      else if (text.includes('kairobrowser-edge:away')) this.onEdge?.('away');
+      else if (text.includes('kairobrowser-dismiss')) this.onDismiss?.();
     });
     wc.on('before-mouse-event', (_event, mouse) => {
       if (mouse.type === 'mouseDown') this.onDismiss?.();

@@ -244,7 +244,7 @@ export function TopBar({
         )}
         <div ref={menuRef} className="relative">
           <IconButton
-            title="Customize and control KairoOs"
+            title="Customize and control KairoBrowser"
             active={menuOpen}
             onMouseDown={() => guardChromeDismiss()}
             onClick={() => {

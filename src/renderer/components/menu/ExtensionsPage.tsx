@@ -3,10 +3,13 @@ import type { BrowserExtension } from '../../../shared/extensions';
 import { getApi } from '../../services/ipc';
 import { notifyExtensionsChanged } from './ExtensionsPopup';
 
-const DEV_KEY = 'tradeos-extensions-dev';
+const DEV_KEY = 'kairobrowser-extensions-dev';
 
 function readDev(): boolean {
   try {
+    if (localStorage.getItem(DEV_KEY) === null && localStorage.getItem('tradeos-extensions-dev') === '1') {
+      localStorage.setItem(DEV_KEY, '1');
+    }
     return localStorage.getItem(DEV_KEY) === '1';
   } catch {
     return false;

@@ -376,7 +376,7 @@ function chromeProdVersion(): string {
 }
 
 async function downloadUBlock(): Promise<Buffer> {
-  const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'KairoOs' };
+  const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'KairoBrowser' };
   const fallback =
     'https://github.com/gorhill/uBlock/releases/download/1.77.4/uBlock0_1.77.4.chromium.zip';
   let url = fallback;

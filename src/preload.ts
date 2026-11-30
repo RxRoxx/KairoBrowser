@@ -17,7 +17,7 @@ import type {
   TabNavigationEvent,
 } from './shared/types';
 
-export interface TradeOSApi {
+export interface KairoBrowserApi {
   createTab: (
     tabId: string,
     url: string,
@@ -76,7 +76,7 @@ export interface TradeOSApi {
   platform: NodeJS.Platform;
 }
 
-const api: TradeOSApi = {
+const api: KairoBrowserApi = {
   createTab: (tabId, url) =>
     ipcRenderer.invoke(IpcChannels.CREATE_TAB, { tabId, url }),
   destroyTab: (tabId) => ipcRenderer.invoke(IpcChannels.DESTROY_TAB, tabId),
@@ -191,4 +191,4 @@ const api: TradeOSApi = {
   platform: process.platform,
 };
 
-contextBridge.exposeInMainWorld('tradeOS', api);
+contextBridge.exposeInMainWorld('kairoBrowser', api);

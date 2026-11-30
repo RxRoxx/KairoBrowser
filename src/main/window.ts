@@ -16,7 +16,7 @@ export function createMainWindow(options?: {
     minWidth: 960,
     minHeight: 640,
     backgroundColor: '#0c0d0f',
-    title: incognito ? 'KairoOs — Incognito' : 'KairoOs',
+    title: incognito ? 'KairoBrowser — Incognito' : 'KairoBrowser',
     autoHideMenuBar: true,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: { x: 14, y: 14 },

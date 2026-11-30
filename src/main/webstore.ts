@@ -173,7 +173,7 @@ export async function presentGoogle(wc: WebContents): Promise<void> {
 /**
  * The Chrome Web Store refuses to install unless it sees Google Chrome's
  * client hints and its private install API. Present those, and route the
- * install through KairoOs.
+ * install through KairoBrowser.
  */
 function attachStoreDebugger(wc: WebContents): Promise<void> {
   try {
@@ -363,7 +363,7 @@ const PAGE_SOURCE = `(() => {
   const button = document.createElement('button');
   button.id = 'kairo-store-install';
   button.type = 'button';
-  button.textContent = 'Add to KairoOs';
+  button.textContent = 'Add to KairoBrowser';
   button.style.cssText = [
     'position:fixed',
     'bottom:24px',
@@ -392,7 +392,7 @@ const PAGE_SOURCE = `(() => {
     callHost('status', id).then((res) => {
       if (currentId() !== id) return;
       const installed = res.status === 'installed' || res.status === 'disabled';
-      setState(installed ? 'Remove from KairoOs' : 'Add to KairoOs', installed ? 'remove' : 'install');
+      setState(installed ? 'Remove from KairoBrowser' : 'Add to KairoBrowser', installed ? 'remove' : 'install');
     }).catch(() => undefined);
   }
 
@@ -407,7 +407,7 @@ const PAGE_SOURCE = `(() => {
     button.style.display = 'block';
     if (shownFor === id) return;
     shownFor = id;
-    setState('Add to KairoOs', 'install');
+    setState('Add to KairoBrowser', 'install');
     refresh(id);
   }
 
@@ -453,7 +453,7 @@ const PAGE_SOURCE = `(() => {
         return;
       }
       const installed = op === 'install';
-      setState(installed ? 'Remove from KairoOs' : 'Add to KairoOs', installed ? 'remove' : 'install');
+      setState(installed ? 'Remove from KairoBrowser' : 'Add to KairoBrowser', installed ? 'remove' : 'install');
     }).catch((error) => {
       busy = false;
       setState(error && error.message ? error.message : 'Could not add that extension.', 'install');

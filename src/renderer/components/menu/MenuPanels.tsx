@@ -92,7 +92,7 @@ export function MenuPanels({
           )}
           {panel === 'about' && (
             <div className="px-1 py-2 text-[13px] leading-relaxed text-ink-soft">
-              <p className="text-[15px] font-medium text-ink">KairoOs</p>
+              <p className="text-[15px] font-medium text-ink">KairoBrowser</p>
               <p className="mt-1">Version 0.1.0</p>
               <p className="mt-3">
                 A desktop browser. Search on the home page is powered by DuckDuckGo. Pages open in a separate view,
@@ -103,7 +103,7 @@ export function MenuPanels({
           {panel === 'settings' && (
             <div className="flex flex-col gap-2 px-1 py-1 text-[13px]">
               <p className="text-ink-soft">Search engine: DuckDuckGo</p>
-              <p className="text-ink-soft">New tabs open the KairoOs home page.</p>
+              <p className="text-ink-soft">New tabs open the KairoBrowser home page.</p>
               <button
                 type="button"
                 className="mt-2 h-9 rounded-lg bg-surface-3 text-ink hover:bg-surface-4"
@@ -144,7 +144,7 @@ function titleFor(panel: string): string {
     case 'extensions':
       return 'Extensions';
     case 'about':
-      return 'About KairoOs';
+      return 'About KairoBrowser';
     case 'settings':
       return 'Settings';
     case 'clear-data':

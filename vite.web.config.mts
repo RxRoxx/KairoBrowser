@@ -2,7 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
-/** Standalone web build / preview of the TradeOS shell (no Electron). */
+/** Standalone web build / preview of the KairoBrowser shell (no Electron). */
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   define: {

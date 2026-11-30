@@ -8,6 +8,16 @@ interface WalletStore {
   clearWallet: () => void;
 }
 
+const WALLET_KEY = 'kairobrowser-wallet-v1';
+try {
+  if (typeof localStorage !== 'undefined' && localStorage.getItem(WALLET_KEY) === null) {
+    const previous = localStorage.getItem('kairoos-wallet-v1');
+    if (previous !== null) localStorage.setItem(WALLET_KEY, previous);
+  }
+} catch {
+  // A missing wallet just starts locked.
+}
+
 /** Secret stays in this browser profile. It is not part of the chrome snapshot. */
 export const useWalletStore = create<WalletStore>()(
   persist(
@@ -18,7 +28,7 @@ export const useWalletStore = create<WalletStore>()(
       clearWallet: () => set({ publicKey: null, secretKey: null }),
     }),
     {
-      name: 'kairoos-wallet-v1',
+      name: WALLET_KEY,
       storage: createJSONStorage(() => localStorage),
       partialize: (state) => ({ publicKey: state.publicKey, secretKey: state.secretKey }),
     },

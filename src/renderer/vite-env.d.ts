@@ -1,10 +1,10 @@
 /// <reference types="@electron-forge/plugin-vite/forge-vite-env" />
 
-import type { TradeOSApi } from '../preload';
+import type { KairoBrowserApi } from '../preload';
 
 declare global {
   interface Window {
-    tradeOS: TradeOSApi;
+    kairoBrowser: KairoBrowserApi;
   }
 }
 

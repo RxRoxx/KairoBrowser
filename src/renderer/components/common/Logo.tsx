@@ -4,7 +4,7 @@ export function Logo({ className = 'h-[18px]' }: { className?: string }) {
   return (
     <img
       src={logo}
-      alt="KairoOs"
+      alt="KairoBrowser"
       draggable={false}
       className={`w-auto select-none ${className}`}
     />

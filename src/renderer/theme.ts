@@ -28,13 +28,18 @@ export interface ThemeState {
   accent: string | null;
 }
 
-const STORAGE_KEY = 'tradeos-theme';
+const STORAGE_KEY = 'kairobrowser-theme';
+const LEGACY_THEME_KEY = 'tradeos-theme';
 
 const listeners = new Set<() => void>();
 
 function readStored(): ThemeState {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    let raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      raw = localStorage.getItem(LEGACY_THEME_KEY);
+      if (raw) localStorage.setItem(STORAGE_KEY, raw);
+    }
     if (!raw) return { mode: 'default', colorId: null, accent: null };
     const parsed = JSON.parse(raw) as ThemeState;
     if (
