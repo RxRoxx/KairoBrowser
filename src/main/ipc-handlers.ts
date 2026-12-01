@@ -1,5 +1,6 @@
 import { BrowserWindow, ipcMain, shell, type Session, type WebContents } from 'electron';
 import { IpcChannels } from '../shared/channels';
+import { fetchTokenSite } from '../shared/domain-check';
 import { fetchDexDescription } from '../shared/dex-description';
 import type {
   ChromeAction,
@@ -108,6 +109,15 @@ export function registerIpcHandlers(
     if (typeof mint !== 'string') return null;
     try {
       return await fetchDexDescription(mint);
+    } catch {
+      return null;
+    }
+  });
+
+  ipcMain.handle(IpcChannels.TOKEN_SITE, async (_e, mint: string) => {
+    if (typeof mint !== 'string') return null;
+    try {
+      return await fetchTokenSite(mint);
     } catch {
       return null;
     }

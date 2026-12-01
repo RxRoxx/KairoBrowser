@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Search, SlidersHorizontal, Star } from 'lucide-react';
+import { Globe, Search, SlidersHorizontal, Star } from 'lucide-react';
 import {
   cleanLink,
   isSolanaAddress,
@@ -14,6 +14,7 @@ import solscanLogo from '../../assets/solscan.png';
 import { guardChromeDismiss } from '../../services/chrome-sync';
 import { AddressSuggestions } from './AddressSuggestions';
 import { ContractActions } from './ContractActions';
+import { DomainCheckMenu } from './DomainCheckMenu';
 import { SiteInfoMenu } from './SiteInfoMenu';
 import { buildSuggestions } from './suggestions';
 import { isHomeUrl, siteOrigin } from '../../../shared/types';
@@ -35,6 +36,7 @@ export function AddressBar({ onNavigate }: Props) {
   const history = useBrowserStore((s) => s.history);
   const omnibox = useBrowserStore((s) => s.omnibox);
   const siteInfo = useBrowserStore((s) => s.siteInfo);
+  const domainCheck = useBrowserStore((s) => s.domainCheck);
   const bookmarkMenu = useBrowserStore((s) => s.bookmarkMenu);
   const favorites = useBrowserStore((s) => s.favorites);
   const activeUrl = useBrowserStore((s) => s.getActiveTab()?.url ?? '');
@@ -63,7 +65,7 @@ export function AddressBar({ onNavigate }: Props) {
       if (!wrapRef.current?.contains(target)) {
         setShowContractActions(false);
         setArmed(false);
-        useBrowserStore.setState({ omnibox: null, siteInfo: null });
+        useBrowserStore.setState({ omnibox: null, siteInfo: null, domainCheck: null });
       }
     };
     document.addEventListener('mousedown', onDoc);
@@ -150,7 +152,7 @@ export function AddressBar({ onNavigate }: Props) {
             onClick={(event) => {
               const open = useBrowserStore.getState().siteInfo;
               if (open) {
-                useBrowserStore.setState({ siteInfo: null });
+                useBrowserStore.setState({ siteInfo: null, domainCheck: null });
                 return;
               }
               const rect = event.currentTarget.getBoundingClientRect();
@@ -239,7 +241,7 @@ export function AddressBar({ onNavigate }: Props) {
               onClick={() => openCoinTab(coinLinks.dexscreener)}
               className="flex h-5 w-5 items-center justify-center rounded hover:bg-white/10"
             >
-              <img src={solscanLogo} alt="" className="h-4 w-4 object-contain" />
+              <img src={dexscreenerLogo} alt="" className="h-4 w-4 object-contain" />
             </button>
             <button
               type="button"
@@ -248,7 +250,41 @@ export function AddressBar({ onNavigate }: Props) {
               onClick={() => openCoinTab(coinLinks.solscan)}
               className="flex h-5 w-5 items-center justify-center rounded hover:bg-white/10"
             >
-              <img src={dexscreenerLogo} alt="" className="h-4 w-4 object-contain brightness-0 invert" />
+              <img src={solscanLogo} alt="" className="h-4 w-4 object-contain" />
+            </button>
+            <button
+              type="button"
+              title="Website"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={(event) => {
+                if (!coin) return;
+                const open = useBrowserStore.getState().domainCheck;
+                if (open?.mint === coin) {
+                  useBrowserStore.setState({ domainCheck: null });
+                  return;
+                }
+                const rect = event.currentTarget.getBoundingClientRect();
+                guardChromeDismiss();
+                useBrowserStore.setState({
+                  domainCheck: {
+                    x: Math.round(rect.left),
+                    y: Math.round(rect.bottom + 8),
+                    mint: coin,
+                  },
+                  siteInfo: null,
+                  omnibox: null,
+                  commandPaletteOpen: false,
+                  browserPanel: null,
+                  extensionsMenu: null,
+                  tabMenu: null,
+                  quote: null,
+                });
+              }}
+              className={`flex h-5 w-5 items-center justify-center rounded text-white ${
+                domainCheck?.mint === coin ? 'bg-white/10' : 'hover:bg-white/10'
+              }`}
+            >
+              <Globe size={15} strokeWidth={1.75} />
             </button>
           </span>
         )}
@@ -292,6 +328,7 @@ export function AddressBar({ onNavigate }: Props) {
       )}
 
       {!electron && siteInfo && <SiteInfoMenu url={siteInfo.url} />}
+      {!electron && domainCheck && <DomainCheckMenu mint={domainCheck.mint} />}
 
       {!electron && omnibox && rows.length > 0 && (
         <div className="absolute left-0 right-0 top-10 z-50">

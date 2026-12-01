@@ -5,6 +5,7 @@ import { useBrowserStore } from '../../stores/browser-store';
 import { EXTENSIONS_URL } from '../../../shared/types';
 import { QuoteCard } from '../layout/QuoteCard';
 import { AddressSuggestions } from '../navigation/AddressSuggestions';
+import { DomainCheckMenu } from '../navigation/DomainCheckMenu';
 import { SiteInfoMenu } from '../navigation/SiteInfoMenu';
 import { buildSuggestions } from '../navigation/suggestions';
 import { BookmarkMenu } from './BookmarkGroupPicker';
@@ -23,6 +24,7 @@ export function ChromeOverlay() {
   const omnibox = useBrowserStore((s) => s.omnibox);
   const quote = useBrowserStore((s) => s.quote);
   const siteInfo = useBrowserStore((s) => s.siteInfo);
+  const domainCheck = useBrowserStore((s) => s.domainCheck);
   const addressDraft = useBrowserStore((s) => s.addressDraft);
   const history = useBrowserStore((s) => s.history);
   const historyCount = history.length;
@@ -61,7 +63,7 @@ export function ChromeOverlay() {
       state.setBookmarkMenu(null);
       state.setBrowserPanel(null);
       state.setCommandPaletteOpen(false);
-      useBrowserStore.setState({ omnibox: null, quote: null, siteInfo: null });
+      useBrowserStore.setState({ omnibox: null, quote: null, siteInfo: null, domainCheck: null });
     };
     window.addEventListener('keydown', onKey);
     return () => {
@@ -72,7 +74,7 @@ export function ChromeOverlay() {
   }, []);
 
   useLayoutEffect(() => {
-    if (!menuOpen && !panel && !tabMenu && !extensionsMenu && !bookmarkMenu && !omnibox && !quote && !siteInfo) return;
+    if (!menuOpen && !panel && !tabMenu && !extensionsMenu && !bookmarkMenu && !omnibox && !quote && !siteInfo && !domainCheck) return;
     if (tabMenu) {
       const menu = document.querySelector('[data-tab-menu]');
       const height = menu instanceof HTMLElement ? Math.ceil(menu.offsetHeight) : 0;
@@ -143,6 +145,41 @@ export function ChromeOverlay() {
         const menu = document.querySelector('[data-extensions-popup]');
         if (menu instanceof HTMLElement) {
           observer.observe(menu);
+          place();
+          return;
+        }
+        frames += 1;
+        if (frames < 30) raf = requestAnimationFrame(watch);
+      };
+      raf = requestAnimationFrame(watch);
+      return () => {
+        observer.disconnect();
+        cancelAnimationFrame(raf);
+      };
+    }
+    if (domainCheck && !menuOpen && !panel) {
+      const place = () => {
+        const box = document.querySelector('[data-domain-check]');
+        if (!(box instanceof HTMLElement)) return;
+        const height = Math.ceil(box.offsetHeight);
+        const width = Math.ceil(box.offsetWidth);
+        if (width < 80 || height < 40) return;
+        void getApi().placeChromeOverlay({
+          kind: 'resize',
+          mode: 'context',
+          width,
+          height,
+          x: domainCheck.x,
+          y: domainCheck.y,
+        });
+      };
+      const observer = new ResizeObserver(place);
+      let frames = 0;
+      let raf = 0;
+      const watch = () => {
+        const box = document.querySelector('[data-domain-check]');
+        if (box instanceof HTMLElement) {
+          observer.observe(box);
           place();
           return;
         }
@@ -312,7 +349,7 @@ export function ChromeOverlay() {
       observer.disconnect();
       cancelAnimationFrame(raf);
     };
-  }, [bookmarkMenu, extensionsMenu, favoriteCount, historyCount, menuOpen, omnibox, panel, quote, siteInfo, tabMenu]);
+  }, [bookmarkMenu, domainCheck, extensionsMenu, favoriteCount, historyCount, menuOpen, omnibox, panel, quote, siteInfo, tabMenu]);
 
   const onNavigate = (url: string) => {
     getApi().sendChromeAction({ type: 'navigate', url });
@@ -392,6 +429,10 @@ export function ChromeOverlay() {
         />
       </div>
     );
+  }
+
+  if (domainCheck) {
+    return <DomainCheckMenu mint={domainCheck.mint} placed />;
   }
 
   if (siteInfo) {

@@ -59,6 +59,7 @@ export function Shell() {
   const extensionsMenu = useBrowserStore((s) => s.extensionsMenu);
   const bookmarkMenu = useBrowserStore((s) => s.bookmarkMenu);
   const siteInfo = useBrowserStore((s) => s.siteInfo);
+  const domainCheck = useBrowserStore((s) => s.domainCheck);
   const sitePerms = useBrowserStore((s) => s.sitePerms);
   const hydrated = useBrowserStore((s) => s.hydrated);
   const setTabMenu = useBrowserStore((s) => s.setTabMenu);
@@ -84,7 +85,7 @@ export function Shell() {
     (url: string) => {
       const tab = getActiveTab();
       if (!tab) return;
-      useBrowserStore.setState({ siteInfo: null });
+      useBrowserStore.setState({ siteInfo: null, domainCheck: null });
       if (isShellUrl(url)) {
         const home = isHomeUrl(url);
         setAddressDraft(addressBarValue(url));
@@ -345,7 +346,7 @@ export function Shell() {
     const unsubDismiss = api.onChromeDismiss(() => {
       if (chromeDismissGuarded()) return;
       const state = useBrowserStore.getState();
-      if (!state.commandPaletteOpen && !state.browserPanel && !state.tabMenu && !state.extensionsMenu && !state.bookmarkMenu && !state.omnibox && !state.quote && !state.siteInfo) return;
+      if (!state.commandPaletteOpen && !state.browserPanel && !state.tabMenu && !state.extensionsMenu && !state.bookmarkMenu && !state.omnibox && !state.quote && !state.siteInfo && !state.domainCheck) return;
       holdQuote();
       useBrowserStore.setState({
         commandPaletteOpen: false,
@@ -356,6 +357,7 @@ export function Shell() {
         omnibox: null,
         quote: null,
         siteInfo: null,
+        domainCheck: null,
       });
     });
     return () => {
@@ -428,6 +430,17 @@ export function Shell() {
       void api.placeChromeOverlay({ kind: 'show', mode: 'menu', width: 612, height: 420, y });
       return;
     }
+    if (domainCheck) {
+      void api.placeChromeOverlay({
+        kind: 'show',
+        mode: 'context',
+        width: 340,
+        height: 460,
+        x: domainCheck.x,
+        y: domainCheck.y,
+      });
+      return;
+    }
     if (siteInfo) {
       void api.placeChromeOverlay({
         kind: 'show',
@@ -472,6 +485,7 @@ export function Shell() {
     omnibox?.x,
     omnibox?.y,
     omnibox?.width,
+    domainCheck,
     quote,
     siteInfo,
     tabMenu,

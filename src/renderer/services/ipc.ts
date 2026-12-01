@@ -1,3 +1,4 @@
+import { fetchTokenSite } from '../../shared/domain-check';
 import type { KairoBrowserApi } from '../../preload';
 import type { SiteSecurity } from '../../shared/types';
 import { siteOrigin } from '../../shared/types';
@@ -17,6 +18,7 @@ const stub: KairoBrowserApi = {
   focusTab: async () => undefined,
   openExternal: async () => undefined,
   tokenDescription: async () => null,
+  tokenSite: (mint) => fetchTokenSite(mint),
   getTabState: async () => null,
   saveSession: async () => undefined,
   loadSession: async () => null,

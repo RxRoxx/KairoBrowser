@@ -36,6 +36,7 @@ export function pickChrome(state: BrowserStore): ChromeSnapshot {
     omnibox: state.omnibox,
     quote: state.quote,
     siteInfo: state.siteInfo,
+    domainCheck: state.domainCheck,
     sitePerms: state.sitePerms,
   };
 }

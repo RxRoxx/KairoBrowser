@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IpcChannels } from './shared/channels';
+import type { TokenSite } from './shared/domain-check';
 import type { ExtensionCatalog, ExtensionResult } from './shared/extensions';
 import type {
   ChromeAction,
@@ -35,6 +36,7 @@ export interface KairoBrowserApi {
   focusTab: (tabId: string) => Promise<void>;
   openExternal: (url: string) => Promise<void>;
   tokenDescription: (mint: string) => Promise<string | null>;
+  tokenSite: (mint: string) => Promise<TokenSite | null>;
   getTabState: (tabId: string) => Promise<TabNavigationEvent | null>;
   saveSession: (snapshot: SessionSnapshot) => Promise<void>;
   loadSession: () => Promise<SessionSnapshot | null>;
@@ -98,6 +100,7 @@ const api: KairoBrowserApi = {
   focusTab: (tabId) => ipcRenderer.invoke(IpcChannels.FOCUS_TAB, tabId),
   openExternal: (url) => ipcRenderer.invoke(IpcChannels.OPEN_EXTERNAL, url),
   tokenDescription: (mint) => ipcRenderer.invoke(IpcChannels.TOKEN_DESCRIPTION, mint),
+  tokenSite: (mint) => ipcRenderer.invoke(IpcChannels.TOKEN_SITE, mint),
   getTabState: (tabId) => ipcRenderer.invoke(IpcChannels.GET_TAB_STATE, tabId),
   saveSession: (snapshot) =>
     ipcRenderer.invoke(IpcChannels.SAVE_SESSION, snapshot),

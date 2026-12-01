@@ -12,6 +12,7 @@ export const IpcChannels = {
   FOCUS_TAB: 'kairobrowser:focus-tab',
   OPEN_EXTERNAL: 'kairobrowser:open-external',
   TOKEN_DESCRIPTION: 'kairobrowser:token-description',
+  TOKEN_SITE: 'kairobrowser:token-site',
   GET_TAB_STATE: 'kairobrowser:get-tab-state',
   SAVE_SESSION: 'kairobrowser:save-session',
   LOAD_SESSION: 'kairobrowser:load-session',

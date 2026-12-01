@@ -14,6 +14,7 @@ import {
   type HistoryEntry,
   type QuoteSymbol,
   type SessionSnapshot,
+  type DomainCheckAnchor,
   type SiteInfoAnchor,
   type SitePermission,
   type TabMenuState,
@@ -142,6 +143,7 @@ export interface BrowserStore {
   omnibox: { x: number; y: number; width: number; index: number } | null;
   quote: { symbol: QuoteSymbol; x: number; bottom: number } | null;
   siteInfo: SiteInfoAnchor | null;
+  domainCheck: DomainCheckAnchor | null;
   sitePerms: Record<string, SitePermission>;
   /** Wallet fills the sidebar only. The open page stays where it is. */
   sidebarWallet: boolean;
@@ -265,6 +267,7 @@ export const useBrowserStore = create<BrowserStore>()(
       omnibox: null,
       quote: null,
       siteInfo: null,
+      domainCheck: null,
       sitePerms: {},
       sidebarWallet: false,
 
@@ -556,6 +559,7 @@ export const useBrowserStore = create<BrowserStore>()(
                 omnibox: null,
                 quote: null,
                 siteInfo: null,
+                domainCheck: null,
               }
             : { bookmarkMenu: null },
         ),

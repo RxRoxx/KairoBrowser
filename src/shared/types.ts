@@ -167,6 +167,12 @@ export interface SiteInfoAnchor {
   url: string;
 }
 
+export interface DomainCheckAnchor {
+  x: number;
+  y: number;
+  mint: string;
+}
+
 export interface SiteSecurity {
   origin: string;
   host: string;
@@ -200,6 +206,7 @@ export interface ChromeSnapshot {
   omnibox: { x: number; y: number; width: number; index: number } | null;
   quote: { symbol: QuoteSymbol; x: number; bottom: number } | null;
   siteInfo: SiteInfoAnchor | null;
+  domainCheck: DomainCheckAnchor | null;
   sitePerms: Record<string, SitePermission>;
 }
 
