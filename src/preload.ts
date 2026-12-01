@@ -34,6 +34,7 @@ export interface KairoBrowserApi {
   setChromeHold: (hold: boolean, epoch: number) => Promise<void>;
   focusTab: (tabId: string) => Promise<void>;
   openExternal: (url: string) => Promise<void>;
+  tokenDescription: (mint: string) => Promise<string | null>;
   getTabState: (tabId: string) => Promise<TabNavigationEvent | null>;
   saveSession: (snapshot: SessionSnapshot) => Promise<void>;
   loadSession: () => Promise<SessionSnapshot | null>;
@@ -73,6 +74,7 @@ export interface KairoBrowserApi {
   onTabUpdated: (cb: (event: TabNavigationEvent) => void) => () => void;
   onDownloadUpdated: (cb: (event: DownloadEvent) => void) => () => void;
   onNewWindowRequest: (cb: (url: string) => void) => () => void;
+  onExtensionCloseTab: (cb: (tabId: string) => void) => () => void;
   platform: NodeJS.Platform;
 }
 
@@ -95,6 +97,7 @@ const api: KairoBrowserApi = {
     ipcRenderer.invoke(IpcChannels.SET_CHROME_HOLD, hold, epoch),
   focusTab: (tabId) => ipcRenderer.invoke(IpcChannels.FOCUS_TAB, tabId),
   openExternal: (url) => ipcRenderer.invoke(IpcChannels.OPEN_EXTERNAL, url),
+  tokenDescription: (mint) => ipcRenderer.invoke(IpcChannels.TOKEN_DESCRIPTION, mint),
   getTabState: (tabId) => ipcRenderer.invoke(IpcChannels.GET_TAB_STATE, tabId),
   saveSession: (snapshot) =>
     ipcRenderer.invoke(IpcChannels.SAVE_SESSION, snapshot),
@@ -186,6 +189,12 @@ const api: KairoBrowserApi = {
     ipcRenderer.on(IpcChannels.NEW_WINDOW_REQUEST, handler);
     return () =>
       ipcRenderer.removeListener(IpcChannels.NEW_WINDOW_REQUEST, handler);
+  },
+
+  onExtensionCloseTab: (cb) => {
+    const handler = (_: IpcRendererEvent, tabId: string) => cb(tabId);
+    ipcRenderer.on(IpcChannels.EXTENSION_CLOSE_TAB, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.EXTENSION_CLOSE_TAB, handler);
   },
 
   platform: process.platform,

@@ -1,5 +1,6 @@
 import { BrowserWindow, ipcMain, shell, type Session, type WebContents } from 'electron';
 import { IpcChannels } from '../shared/channels';
+import { fetchDexDescription } from '../shared/dex-description';
 import type {
   ChromeAction,
   ChromeOverlayPlace,
@@ -101,6 +102,15 @@ export function registerIpcHandlers(
 
   ipcMain.handle(IpcChannels.FOCUS_TAB, (event, tabId: string) => {
     getViews(event.sender)?.focusTab(tabId);
+  });
+
+  ipcMain.handle(IpcChannels.TOKEN_DESCRIPTION, async (_e, mint: string) => {
+    if (typeof mint !== 'string') return null;
+    try {
+      return await fetchDexDescription(mint);
+    } catch {
+      return null;
+    }
   });
 
   ipcMain.handle(IpcChannels.OPEN_EXTERNAL, async (_e, url: string) => {

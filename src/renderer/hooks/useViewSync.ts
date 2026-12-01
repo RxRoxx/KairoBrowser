@@ -11,6 +11,7 @@ export function useViewSync(bounds: ContentBounds) {
   const updateTab = useBrowserStore((s) => s.updateTab);
   const addHistory = useBrowserStore((s) => s.addHistory);
   const addTab = useBrowserStore((s) => s.addTab);
+  const closeTab = useBrowserStore((s) => s.closeTab);
   const setActiveTab = useBrowserStore((s) => s.setActiveTab);
   const setAddressDraft = useBrowserStore((s) => s.setAddressDraft);
   const toSession = useBrowserStore((s) => s.toSession);
@@ -127,14 +128,19 @@ export function useViewSync(bounds: ContentBounds) {
       setActiveTab(tab.id);
       setAddressDraft(url);
     });
+    const unsubClose = api.onExtensionCloseTab((tabId) => {
+      closeTab(tabId);
+    });
 
     return () => {
       unsubTab();
       unsubNew();
+      unsubClose();
     };
   }, [
     addHistory,
     addTab,
+    closeTab,
     electron,
     setActiveTab,
     setAddressDraft,

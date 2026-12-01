@@ -21,6 +21,23 @@ export function SidebarPanel() {
     return unsub;
   }, []);
 
+  useEffect(() => {
+    const api = getApi();
+    let past = false;
+    const onMove = (event: MouseEvent) => {
+      const next = event.clientX > 296;
+      if (!next) {
+        past = false;
+        return;
+      }
+      if (past) return;
+      past = true;
+      api.sendSidebarAction({ type: 'leave' });
+    };
+    window.addEventListener('mousemove', onMove);
+    return () => window.removeEventListener('mousemove', onMove);
+  }, []);
+
   if (!snapshot) {
     return <div className="h-full bg-surface-1" />;
   }
@@ -42,7 +59,12 @@ export function SidebarPanel() {
       onCloseTab={(id) => api.sendSidebarAction({ type: 'close-tab', id })}
       onSelectTab={(id) => api.sendSidebarAction({ type: 'select-tab', id })}
       favorites={snapshot.favorites ?? []}
+      bookmarkGroups={snapshot.bookmarkGroups ?? []}
       onOpenBookmark={(url) => api.sendSidebarAction({ type: 'open-url', url })}
+      onDeleteFavorite={(id) => api.sendSidebarAction({ type: 'delete-favorite', id })}
+      onDeleteGroup={(id) => api.sendSidebarAction({ type: 'delete-group', id })}
+      onRenameGroup={(id, name) => api.sendSidebarAction({ type: 'rename-group', id, name })}
+      onMoveTab={(id, index) => api.sendSidebarAction({ type: 'move-tab', id, index })}
       onTabContext={(id, x, y) => api.sendSidebarAction({ type: 'tab-menu', id, x, y })}
       onMouseEnter={() => api.sendSidebarAction({ type: 'enter' })}
       onMouseLeave={() => api.sendSidebarAction({ type: 'leave' })}

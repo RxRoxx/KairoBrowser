@@ -24,11 +24,12 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { EXTENSIONS_URL, HOME_URL, isHomeUrl, WORKSPACE_META, type WorkspaceId } from '../../../shared/types';
+import { EXTENSIONS_URL, HOME_URL, isHomeUrl, type WorkspaceId } from '../../../shared/types';
 import { isIncognitoWindow } from '../../incognito';
 import { getApi } from '../../services/ipc';
 import { copyText, runDevtools, runFullscreen, runPrint, runSave, runZoom } from '../../services/page-actions';
 import { useBrowserStore } from '../../stores/browser-store';
+import { BookmarkGroupPicker } from './BookmarkGroupPicker';
 
 interface Props {
   open: boolean;
@@ -43,8 +44,6 @@ interface Props {
 
 type Submenu = 'history' | 'bookmarks' | 'groups' | 'find' | 'share' | 'tools';
 
-const ORDER: WorkspaceId[] = ['solana', 'memecoins', 'research', 'social'];
-
 function shortcutLabel(): string {
   return getApi().platform === 'darwin' ? '⌘' : 'Ctrl';
 }
@@ -57,7 +56,6 @@ export function AppMenu({
   onToggleSplit,
   floating = true,
   onFlyoutChange,
-  onSetWorkspace,
 }: Props) {
   const mod = shortcutLabel();
   const [submenu, setSubmenu] = useState<Submenu | null>(null);
@@ -67,8 +65,6 @@ export function AppMenu({
   const bookmarksBar = useBrowserStore((s) => s.bookmarksBar);
   const toggleBookmarksBar = useBrowserStore((s) => s.toggleBookmarksBar);
   const addFavorite = useBrowserStore((s) => s.addFavorite);
-  const setActiveWorkspace = useBrowserStore((s) => s.setActiveWorkspace);
-  const activeWorkspaceId = useBrowserStore((s) => s.activeWorkspaceId);
   const openBrowserPanel = useBrowserStore((s) => s.openBrowserPanel);
   const setFindOpen = useBrowserStore((s) => s.setFindOpen);
   const setCustomizeOpen = useBrowserStore((s) => s.setCustomizeOpen);
@@ -149,6 +145,8 @@ export function AppMenu({
       )}
       {submenu === 'bookmarks' && (
         <Flyout sharp={!floating}>
+          <BookmarkGroupPicker onDone={onClose} />
+          <Divider />
           <Row
             icon={Star}
             label="Bookmark this tab"
@@ -173,15 +171,7 @@ export function AppMenu({
       )}
       {submenu === 'groups' && (
         <Flyout sharp={!floating}>
-          {ORDER.map((id) => (
-            <Row
-              key={id}
-              icon={activeWorkspaceId === id ? Check : Layers}
-              label={WORKSPACE_META[id].name}
-              shortcut={`${mod}+${WORKSPACE_META[id].shortcut}`}
-              onClick={() => run(() => (onSetWorkspace ? onSetWorkspace(id) : setActiveWorkspace(id)))}
-            />
-          ))}
+          <BookmarkGroupPicker onDone={onClose} />
         </Flyout>
       )}
       {submenu === 'find' && (

@@ -16,6 +16,7 @@ const stub: KairoBrowserApi = {
   setChromeHold: async () => undefined,
   focusTab: async () => undefined,
   openExternal: async () => undefined,
+  tokenDescription: async () => null,
   getTabState: async () => null,
   saveSession: async () => undefined,
   loadSession: async () => null,
@@ -98,6 +99,7 @@ const stub: KairoBrowserApi = {
   onTabUpdated: () => () => undefined,
   onDownloadUpdated: () => () => undefined,
   onNewWindowRequest: () => () => undefined,
+  onExtensionCloseTab: () => () => undefined,
   platform: 'linux',
 };
 

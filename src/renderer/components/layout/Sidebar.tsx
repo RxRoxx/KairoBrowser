@@ -1,8 +1,12 @@
 import clsx from 'clsx';
-import { useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AppWindow,
+  ChevronDown,
+  ChevronUp,
   FlaskConical,
+  Folder,
   House,
   MessageCircle,
   Plus,
@@ -16,6 +20,7 @@ import {
   isHomeUrl,
   isShellUrl,
   WORKSPACE_META,
+  type BookmarkGroup,
   type Favorite,
   type TabState,
   type WorkspaceId,
@@ -128,12 +133,32 @@ function SidebarSearch({ url, onNavigate }: { url: string; onNavigate?: (url: st
   );
 }
 
+function BookmarkMark({ favorite }: { favorite: Favorite }) {
+  const sources = bookmarkSources(favorite);
+  const [index, setIndex] = useState(0);
+  const src = sources[index];
+  const letter = (favorite.title || favorite.url).replace(/^https?:\/\//, '').charAt(0).toUpperCase();
+  if (src) {
+    return (
+      <img
+        src={src}
+        alt=""
+        className="h-4 w-4 shrink-0 rounded-sm object-contain"
+        onError={() => setIndex((current) => current + 1)}
+      />
+    );
+  }
+  return <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[11px] font-medium text-ink">{letter}</span>;
+}
+
 function BookmarkPill({
   favorite,
   onOpen,
+  onContextMenu,
 }: {
   favorite: Favorite;
   onOpen?: (url: string) => void;
+  onContextMenu?: (event: MouseEvent) => void;
 }) {
   const sources = bookmarkSources(favorite);
   const [index, setIndex] = useState(0);
@@ -144,6 +169,7 @@ function BookmarkPill({
       type="button"
       title={favorite.title || favorite.url}
       onClick={() => onOpen?.(favorite.url)}
+      onContextMenu={onContextMenu}
       className="relative flex aspect-square items-center justify-center rounded-lg bg-surface-2 transition-transform duration-200 ease-out hover:z-10 hover:scale-110 hover:bg-surface-3"
     >
       {src ? (
@@ -157,6 +183,68 @@ function BookmarkPill({
         <span className="text-[12px] font-medium text-ink">{letter}</span>
       )}
     </button>
+  );
+}
+
+function BookmarkFolders({
+  favorites,
+  groups,
+  onOpen,
+  onContextFavorite,
+  onContextGroup,
+}: {
+  favorites: Favorite[];
+  groups: BookmarkGroup[];
+  onOpen?: (url: string) => void;
+  onContextFavorite?: (favorite: Favorite, event: MouseEvent) => void;
+  onContextGroup?: (id: string, event: MouseEvent) => void;
+}) {
+  const [closed, setClosed] = useState<Record<string, boolean>>({});
+  const pages = favorites.filter((fav) => fav.url && !isHomeUrl(fav.url));
+  const sections = groups.map((group) => ({
+    id: group.id,
+    name: group.name,
+    items: pages.filter((fav) => fav.groupId === group.id),
+  }));
+  if (sections.length === 0) return null;
+  return (
+    <div className="mb-2 space-y-1.5">
+      {sections.map((section) => {
+        const open = !closed[section.id];
+        return (
+          <div key={section.id} className="rounded-xl bg-white/[0.05] py-0.5">
+            <button
+              type="button"
+              onClick={() => setClosed((current) => ({ ...current, [section.id]: open }))}
+              onContextMenu={(event) => onContextGroup?.(section.id, event)}
+              className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-[13px] text-ink"
+            >
+              <Folder size={14} strokeWidth={1.75} className="shrink-0 text-ink-soft" />
+              <span className="min-w-0 flex-1 truncate text-left">{section.name}</span>
+              {open ? (
+                <ChevronUp size={14} className="shrink-0 text-ink-faint" />
+              ) : (
+                <ChevronDown size={14} className="shrink-0 text-ink-faint" />
+              )}
+            </button>
+            {open &&
+              section.items.map((fav) => (
+                <button
+                  key={fav.id}
+                  type="button"
+                  title={fav.title || fav.url}
+                  onClick={() => onOpen?.(fav.url)}
+                  onContextMenu={(event) => onContextFavorite?.(fav, event)}
+                  className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-[13px] text-ink-soft hover:bg-white/[0.06] hover:text-ink"
+                >
+                  <BookmarkMark favorite={fav} />
+                  <span className="truncate">{fav.title || 'Bookmark'}</span>
+                </button>
+              ))}
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -174,7 +262,12 @@ interface Props {
   onCloseTab: (tabId: string) => void;
   onSelectTab: (tabId: string) => void;
   favorites?: Favorite[];
+  bookmarkGroups?: BookmarkGroup[];
   onOpenBookmark?: (url: string) => void;
+  onDeleteFavorite?: (id: string) => void;
+  onDeleteGroup?: (id: string) => void;
+  onRenameGroup?: (id: string, name: string) => void;
+  onMoveTab?: (id: string, index: number) => void;
   onTabContext?: (tabId: string, x: number, y: number) => void;
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
@@ -193,14 +286,55 @@ export function Sidebar({
   onCloseTab,
   onSelectTab,
   favorites = [],
+  bookmarkGroups = [],
   onOpenBookmark,
+  onDeleteFavorite,
+  onDeleteGroup,
+  onRenameGroup,
+  onMoveTab,
   onTabContext,
   onMouseEnter,
   onMouseLeave,
 }: Props) {
   const ws = workspaces[activeWorkspaceId];
-  const pills = favorites.filter((fav) => fav.url && !isHomeUrl(fav.url)).slice(0, 12);
   const activeTab = ws.tabs.find((tab) => tab.id === ws.activeTabId);
+  const pills = favorites.filter((fav) => fav.url && !isHomeUrl(fav.url) && !fav.groupId).slice(0, 8);
+  const draggingTab = useRef<string | null>(null);
+  const [tabDrop, setTabDrop] = useState<null | { id: string; after: boolean }>(null);
+  const [bookmarkMenu, setBookmarkMenu] = useState<null | {
+    kind: 'favorite' | 'group';
+    id: string;
+    name: string;
+    x: number;
+    y: number;
+    renaming: boolean;
+  }>(null);
+
+  const openBookmarkMenu = (kind: 'favorite' | 'group', id: string, event: MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const menuWidth = 148;
+    const menuHeight = kind === 'group' ? 72 : 40;
+    const x = Math.max(8, Math.min(event.clientX, window.innerWidth - menuWidth - 8));
+    const y = event.clientY + menuHeight > window.innerHeight ? event.clientY - menuHeight : event.clientY;
+    const name = kind === 'group' ? (bookmarkGroups.find((group) => group.id === id)?.name ?? '') : '';
+    setBookmarkMenu({ kind, id, name, x, y, renaming: false });
+  };
+
+  const bookmarkMenuOpen = bookmarkMenu !== null;
+  useEffect(() => {
+    if (!bookmarkMenuOpen) return;
+    const close = () => setBookmarkMenu(null);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') close();
+    };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [bookmarkMenuOpen]);
 
   return (
     <aside
@@ -224,7 +358,7 @@ export function Sidebar({
       >
         <div className="drag-region flex h-11 items-center border-b border-line-soft px-3">
           <div className="no-drag flex items-center">
-            <Logo className="h-7" />
+            <Logo className="h-[18px]" />
           </div>
         </div>
 
@@ -263,20 +397,24 @@ export function Sidebar({
           {pills.length > 0 && (
             <div className="grid grid-cols-4 gap-1.5 pb-2">
               {pills.map((fav) => (
-                <BookmarkPill key={fav.id} favorite={fav} onOpen={onOpenBookmark} />
+                <BookmarkPill
+                  key={fav.id}
+                  favorite={fav}
+                  onOpen={onOpenBookmark}
+                  onContextMenu={(event) => openBookmarkMenu('favorite', fav.id, event)}
+                />
               ))}
             </div>
           )}
         </div>
         <div className="no-drag flex-1 overflow-y-auto px-2 pb-3 pt-1">
-          <button
-            type="button"
-            onClick={onNewTab}
-            className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-[13px] text-ink-soft transition-[transform,color] duration-200 ease-out hover:scale-[1.04] hover:bg-white/[0.06] hover:text-ink"
-          >
-            <Plus size={15} strokeWidth={1.75} />
-            New Tab
-          </button>
+          <BookmarkFolders
+            favorites={favorites}
+            groups={bookmarkGroups}
+            onOpen={onOpenBookmark}
+            onContextFavorite={(fav, event) => openBookmarkMenu('favorite', fav.id, event)}
+            onContextGroup={(id, event) => openBookmarkMenu('group', id, event)}
+          />
           <p className="px-2.5 pb-1 pt-3 text-[12px] font-medium text-ink-faint">Tabs</p>
           <div className="space-y-0.5">
           {ws.tabs.map((tab, index) => {
@@ -284,6 +422,7 @@ export function Sidebar({
             const secondary = tab.id === ws.secondaryTabId && ws.splitEnabled;
             const previous = ws.tabs[index - 1];
             const showGroup = Boolean(tab.groupId) && tab.groupId !== previous?.groupId;
+            const dropping = tabDrop?.id === tab.id;
             return (
               <div key={tab.id}>
                 {showGroup && (
@@ -292,36 +431,73 @@ export function Sidebar({
                   </div>
                 )}
               <div
+                role="button"
+                tabIndex={0}
+                draggable
+                onDragStart={(event) => {
+                  draggingTab.current = tab.id;
+                  event.dataTransfer.effectAllowed = 'move';
+                  event.dataTransfer.setData('text/plain', tab.id);
+                }}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = 'move';
+                  const after = event.clientY > event.currentTarget.getBoundingClientRect().top + event.currentTarget.offsetHeight / 2;
+                  setTabDrop({ id: tab.id, after });
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  const id = draggingTab.current || event.dataTransfer.getData('text/plain');
+                  const from = ws.tabs.findIndex((item) => item.id === id);
+                  if (from >= 0 && id) {
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    const after = event.clientY > rect.top + rect.height / 2;
+                    let to = index + (after ? 1 : 0);
+                    if (from < to) to -= 1;
+                    if (from !== to) onMoveTab?.(id, to);
+                  }
+                  draggingTab.current = null;
+                  setTabDrop(null);
+                }}
+                onDragEnd={() => {
+                  draggingTab.current = null;
+                  setTabDrop(null);
+                }}
                 onMouseDown={(event) => {
                   if (event.button !== 1) return;
                   event.preventDefault();
                   onCloseTab(tab.id);
                 }}
+                onClick={() => onSelectTab(tab.id)}
                 onContextMenu={(event) => {
                   event.preventDefault();
                   onSelectTab(tab.id);
                   onTabContext?.(tab.id, event.clientX, event.clientY);
                 }}
                 className={clsx(
-                  'group relative flex h-8 origin-left items-center rounded-lg px-2 transition-[transform,color] duration-200 ease-out hover:scale-[1.04]',
+                  'group relative flex h-8 cursor-grab items-center rounded-lg px-2 active:cursor-grabbing',
+                  draggingTab.current ? '' : 'origin-left transition-[transform,color] duration-200 ease-out hover:scale-[1.04]',
                   active ? 'bg-white/[0.12] text-ink' : 'text-ink-soft hover:bg-white/[0.06]',
                   secondary && !active && 'ring-1 ring-white/15',
                   tab.hibernated && 'opacity-50',
+                  dropping && tabDrop?.after && 'border-b border-ink/70',
+                  dropping && tabDrop && !tabDrop.after && 'border-t border-ink/70',
                 )}
               >
-                <button
-                  type="button"
-                  className="flex min-w-0 flex-1 items-center gap-2.5 pr-4 text-left"
-                  onClick={() => onSelectTab(tab.id)}
-                >
+                <div className="flex min-w-0 flex-1 items-center gap-2.5 pr-4 text-left">
                   <TabGlyph tab={tab} />
                   <span className="truncate text-[13px]">{tab.title || 'Tab'}</span>
                   {tab.muted && <VolumeX size={12} className="shrink-0 text-ink-faint" />}
-                </button>
+                </div>
                 <button
                   type="button"
+                  draggable={false}
                   className="absolute right-1.5 flex h-5 w-5 items-center justify-center rounded opacity-0 transition-opacity group-hover:opacity-100"
-                  onClick={() => onCloseTab(tab.id)}
+                  onMouseDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onCloseTab(tab.id);
+                  }}
                   title="Fechar"
                 >
                   <X size={12} className="text-ink-faint hover:text-danger" />
@@ -331,12 +507,78 @@ export function Sidebar({
             );
           })}
           </div>
+          <button
+            type="button"
+            onClick={onNewTab}
+            className="mt-1 flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-[13px] text-ink-soft transition-[transform,color] duration-200 ease-out hover:scale-[1.04] hover:bg-white/[0.06] hover:text-ink"
+          >
+            <Plus size={15} strokeWidth={1.75} />
+            New Tab
+          </button>
         </div>
         <FrameMeter />
         <PriceStack onOpen={onOpenBookmark} showPrices={cryptoPrices} />
           </>
         )}
       </div>
+      {bookmarkMenu &&
+        createPortal(
+          <div
+            className="fixed z-[80] min-w-[148px] overflow-hidden rounded-lg border border-line bg-surface-1 py-1 text-ink shadow-[0_16px_50px_rgba(0,0,0,0.45)]"
+            style={{ left: bookmarkMenu.x, top: bookmarkMenu.y }}
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            {bookmarkMenu.renaming ? (
+              <form
+                className="px-1.5"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  onRenameGroup?.(bookmarkMenu.id, bookmarkMenu.name);
+                  setBookmarkMenu(null);
+                }}
+              >
+                <input
+                  autoFocus
+                  value={bookmarkMenu.name}
+                  onChange={(event) =>
+                    setBookmarkMenu((current) =>
+                      current ? { ...current, name: event.target.value } : current,
+                    )
+                  }
+                  onFocus={(event) => event.currentTarget.select()}
+                  spellCheck={false}
+                  className="h-7 w-full rounded-md bg-white/[0.08] px-2 text-[13px] text-ink outline-none"
+                />
+              </form>
+            ) : (
+              <>
+                {bookmarkMenu.kind === 'group' && (
+                  <button
+                    type="button"
+                    className="flex h-8 w-full items-center px-3 text-left text-[13px] hover:bg-white/[0.06]"
+                    onClick={() =>
+                      setBookmarkMenu((current) => (current ? { ...current, renaming: true } : current))
+                    }
+                  >
+                    Rename
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="flex h-8 w-full items-center px-3 text-left text-[13px] hover:bg-white/[0.06]"
+                  onClick={() => {
+                    if (bookmarkMenu.kind === 'group') onDeleteGroup?.(bookmarkMenu.id);
+                    else onDeleteFavorite?.(bookmarkMenu.id);
+                    setBookmarkMenu(null);
+                  }}
+                >
+                  Delete
+                </button>
+              </>
+            )}
+          </div>,
+          document.body,
+        )}
     </aside>
   );
 }

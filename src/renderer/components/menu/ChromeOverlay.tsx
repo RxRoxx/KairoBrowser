@@ -7,6 +7,7 @@ import { QuoteCard } from '../layout/QuoteCard';
 import { AddressSuggestions } from '../navigation/AddressSuggestions';
 import { SiteInfoMenu } from '../navigation/SiteInfoMenu';
 import { buildSuggestions } from '../navigation/suggestions';
+import { BookmarkMenu } from './BookmarkGroupPicker';
 import { AppMenu } from './AppMenu';
 import { ExtensionsPopup } from './ExtensionsPopup';
 import { MenuPanels } from './MenuPanels';
@@ -18,6 +19,7 @@ export function ChromeOverlay() {
   const panel = useBrowserStore((s) => s.browserPanel);
   const tabMenu = useBrowserStore((s) => s.tabMenu);
   const extensionsMenu = useBrowserStore((s) => s.extensionsMenu);
+  const bookmarkMenu = useBrowserStore((s) => s.bookmarkMenu);
   const omnibox = useBrowserStore((s) => s.omnibox);
   const quote = useBrowserStore((s) => s.quote);
   const siteInfo = useBrowserStore((s) => s.siteInfo);
@@ -56,6 +58,7 @@ export function ChromeOverlay() {
       const state = useBrowserStore.getState();
       state.setTabMenu(null);
       state.setExtensionsMenu(null);
+      state.setBookmarkMenu(null);
       state.setBrowserPanel(null);
       state.setCommandPaletteOpen(false);
       useBrowserStore.setState({ omnibox: null, quote: null, siteInfo: null });
@@ -69,7 +72,7 @@ export function ChromeOverlay() {
   }, []);
 
   useLayoutEffect(() => {
-    if (!menuOpen && !panel && !tabMenu && !extensionsMenu && !omnibox && !quote && !siteInfo) return;
+    if (!menuOpen && !panel && !tabMenu && !extensionsMenu && !bookmarkMenu && !omnibox && !quote && !siteInfo) return;
     if (tabMenu) {
       const menu = document.querySelector('[data-tab-menu]');
       const height = menu instanceof HTMLElement ? Math.ceil(menu.offsetHeight) : 0;
@@ -83,6 +86,40 @@ export function ChromeOverlay() {
         y: tabMenu.y,
       });
       return;
+    }
+    if (bookmarkMenu) {
+      const place = () => {
+        const menu = document.querySelector('[data-bookmark-menu]');
+        if (!(menu instanceof HTMLElement)) return;
+        const height = Math.ceil(menu.offsetHeight);
+        const width = Math.ceil(menu.offsetWidth);
+        void getApi().placeChromeOverlay({
+          kind: 'resize',
+          mode: 'context',
+          width: width >= 120 ? width : 220,
+          height: height >= 80 ? height : 96,
+          x: bookmarkMenu.x,
+          y: bookmarkMenu.y,
+        });
+      };
+      const observer = new ResizeObserver(place);
+      let frames = 0;
+      let raf = 0;
+      const watch = () => {
+        const menu = document.querySelector('[data-bookmark-menu]');
+        if (menu instanceof HTMLElement) {
+          observer.observe(menu);
+          place();
+          return;
+        }
+        frames += 1;
+        if (frames < 30) raf = requestAnimationFrame(watch);
+      };
+      raf = requestAnimationFrame(watch);
+      return () => {
+        observer.disconnect();
+        cancelAnimationFrame(raf);
+      };
     }
     if (extensionsMenu) {
       const place = () => {
@@ -275,11 +312,25 @@ export function ChromeOverlay() {
       observer.disconnect();
       cancelAnimationFrame(raf);
     };
-  }, [extensionsMenu, favoriteCount, historyCount, menuOpen, omnibox, panel, quote, siteInfo, tabMenu]);
+  }, [bookmarkMenu, extensionsMenu, favoriteCount, historyCount, menuOpen, omnibox, panel, quote, siteInfo, tabMenu]);
 
   const onNavigate = (url: string) => {
     getApi().sendChromeAction({ type: 'navigate', url });
   };
+
+  if (bookmarkMenu) {
+    return (
+      <BookmarkMenu
+        placed
+        x={bookmarkMenu.x}
+        y={bookmarkMenu.y}
+        onClose={() => {
+          useBrowserStore.getState().setBookmarkMenu(null);
+          getApi().sendChromeAction({ type: 'close-bookmark-menu' });
+        }}
+      />
+    );
+  }
 
   if (extensionsMenu) {
     return (

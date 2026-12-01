@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Search, SlidersHorizontal } from 'lucide-react';
+import { Search, SlidersHorizontal, Star } from 'lucide-react';
 import {
   cleanLink,
   isSolanaAddress,
@@ -16,7 +16,7 @@ import { AddressSuggestions } from './AddressSuggestions';
 import { ContractActions } from './ContractActions';
 import { SiteInfoMenu } from './SiteInfoMenu';
 import { buildSuggestions } from './suggestions';
-import { siteOrigin } from '../../../shared/types';
+import { isHomeUrl, siteOrigin } from '../../../shared/types';
 
 interface Props {
   onNavigate: (url: string) => void;
@@ -35,7 +35,10 @@ export function AddressBar({ onNavigate }: Props) {
   const history = useBrowserStore((s) => s.history);
   const omnibox = useBrowserStore((s) => s.omnibox);
   const siteInfo = useBrowserStore((s) => s.siteInfo);
+  const bookmarkMenu = useBrowserStore((s) => s.bookmarkMenu);
+  const favorites = useBrowserStore((s) => s.favorites);
   const activeUrl = useBrowserStore((s) => s.getActiveTab()?.url ?? '');
+  const bookmarkWasOpen = useRef(false);
   const [focused, setFocused] = useState(false);
   const [editing, setEditing] = useState(false);
   const [armed, setArmed] = useState(false);
@@ -49,11 +52,14 @@ export function AddressBar({ onNavigate }: Props) {
   const shown = focused ? addressDraft : cleanLink(addressDraft);
   const rows = focused && editing && !solana ? buildSuggestions(history, addressDraft) : [];
   const electron = isElectron();
+  const starred = Boolean(
+    activeUrl && !isHomeUrl(activeUrl) && favorites.some((fav) => fav.url === activeUrl),
+  );
 
   useEffect(() => {
     const onDoc = (e: MouseEvent) => {
       const target = e.target as Node;
-      if (target instanceof Element && target.closest('[data-site-info]')) return;
+      if (target instanceof Element && target.closest('[data-site-info], [data-bookmark-menu]')) return;
       if (!wrapRef.current?.contains(target)) {
         setShowContractActions(false);
         setArmed(false);
@@ -122,7 +128,7 @@ export function AddressBar({ onNavigate }: Props) {
   };
 
   return (
-    <div ref={wrapRef} className="relative w-full max-w-[520px]">
+    <div ref={wrapRef} className="no-drag relative w-full max-w-[520px]">
       <div
         className={`flex h-8 items-center gap-2 rounded-lg border px-2.5 transition-colors ${
           focused
@@ -246,6 +252,35 @@ export function AddressBar({ onNavigate }: Props) {
             </button>
           </span>
         )}
+        <button
+          type="button"
+          title="Favoritos"
+          className={`no-drag flex h-5 w-5 shrink-0 items-center justify-center rounded ${
+            bookmarkMenu || starred ? 'text-ink' : 'text-ink-faint hover:bg-white/10 hover:text-ink'
+          }`}
+          onMouseDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            guardChromeDismiss();
+            bookmarkWasOpen.current = useBrowserStore.getState().bookmarkMenu !== null;
+          }}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (bookmarkWasOpen.current) {
+              bookmarkWasOpen.current = false;
+              useBrowserStore.getState().setBookmarkMenu(null);
+              return;
+            }
+            const rect = event.currentTarget.getBoundingClientRect();
+            const width = 220;
+            useBrowserStore.getState().setBookmarkMenu({
+              x: Math.max(8, rect.right - width),
+              y: rect.bottom + 6,
+            });
+          }}
+        >
+          <Star size={14} strokeWidth={1.75} fill={starred ? 'currentColor' : 'none'} />
+        </button>
       </div>
       {pageLoading && (
         <div

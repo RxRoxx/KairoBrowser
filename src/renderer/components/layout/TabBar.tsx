@@ -1,5 +1,5 @@
 import { House, Plus, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { addressBarValue, isHomeUrl, isShellUrl, type Favorite } from '../../../shared/types';
 import { focusAddressBar } from '../../services/focus-address';
 import { getApi } from '../../services/ipc';
@@ -10,12 +10,15 @@ export function TabBar({ onNavigate, leading = 0 }: { onNavigate: (url: string) 
   const clean = useBrowserStore((s) => s.sidebarStyle === 'clean');
   const favorites = useBrowserStore((s) => s.favorites);
   const workspace = useBrowserStore((s) => s.workspaces[s.activeWorkspaceId]);
-  const bookmarks = favorites.filter((fav) => fav.url && !isHomeUrl(fav.url)).slice(0, 12);
+  const bookmarks = favorites.filter((fav) => fav.url && !isHomeUrl(fav.url) && !fav.groupId).slice(0, 12);
   const setActiveTab = useBrowserStore((s) => s.setActiveTab);
   const addTab = useBrowserStore((s) => s.addTab);
   const closeTab = useBrowserStore((s) => s.closeTab);
   const setAddressDraft = useBrowserStore((s) => s.setAddressDraft);
   const setTabMenu = useBrowserStore((s) => s.setTabMenu);
+  const moveTab = useBrowserStore((s) => s.moveTab);
+  const draggingTab = useRef<string | null>(null);
+  const [tabDrop, setTabDrop] = useState<null | { id: string; after: boolean }>(null);
 
   if (!shown || clean || !workspace) return null;
 
@@ -54,7 +57,7 @@ export function TabBar({ onNavigate, leading = 0 }: { onNavigate: (url: string) 
         </div>
       )}
       <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-        {workspace.tabs.map((tab) => (
+        {workspace.tabs.map((tab, index) => (
           <TabChip
             key={tab.id}
             title={tab.title || 'Tab'}
@@ -62,11 +65,31 @@ export function TabBar({ onNavigate, leading = 0 }: { onNavigate: (url: string) 
             favicon={tab.favicon}
             active={tab.id === workspace.activeTabId}
             loading={tab.isLoading}
+            dropEdge={tabDrop?.id === tab.id ? (tabDrop.after ? 'after' : 'before') : null}
             onSelect={() => select(tab.id)}
             onClose={() => close(tab.id)}
             onContext={(x, y) => {
               select(tab.id);
               setTabMenu({ tabId: tab.id, x, y });
+            }}
+            onDragStart={() => {
+              draggingTab.current = tab.id;
+            }}
+            onDragOver={(after) => setTabDrop({ id: tab.id, after })}
+            onDrop={(after) => {
+              const id = draggingTab.current;
+              const from = workspace.tabs.findIndex((item) => item.id === id);
+              if (id && from >= 0) {
+                let to = index + (after ? 1 : 0);
+                if (from < to) to -= 1;
+                if (from !== to) moveTab(id, to);
+              }
+              draggingTab.current = null;
+              setTabDrop(null);
+            }}
+            onDragEnd={() => {
+              draggingTab.current = null;
+              setTabDrop(null);
             }}
           />
         ))}
@@ -140,18 +163,28 @@ function TabChip({
   favicon,
   active,
   loading,
+  dropEdge,
   onSelect,
   onClose,
   onContext,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
 }: {
   title: string;
   url: string;
   favicon: string | null;
   active: boolean;
   loading: boolean;
+  dropEdge: 'before' | 'after' | null;
   onSelect: () => void;
   onClose: () => void;
   onContext: (x: number, y: number) => void;
+  onDragStart: () => void;
+  onDragOver: (after: boolean) => void;
+  onDrop: (after: boolean) => void;
+  onDragEnd: () => void;
 }) {
   const [siteFailed, setSiteFailed] = useState(false);
   const [hostFailed, setHostFailed] = useState(false);
@@ -164,6 +197,27 @@ function TabChip({
   const src = home || isShellUrl(url) ? null : favicon && !siteFailed ? favicon : fallback && !hostFailed ? fallback : null;
   return (
     <div
+      role="button"
+      tabIndex={0}
+      draggable
+      onDragStart={(event) => {
+        onDragStart();
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', title);
+      }}
+      onDragOver={(event) => {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        const rect = event.currentTarget.getBoundingClientRect();
+        onDragOver(event.clientX > rect.left + rect.width / 2);
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        const rect = event.currentTarget.getBoundingClientRect();
+        onDrop(event.clientX > rect.left + rect.width / 2);
+      }}
+      onDragEnd={onDragEnd}
+      onClick={onSelect}
       onMouseDown={(event) => {
         if (event.button !== 1) return;
         event.preventDefault();
@@ -173,11 +227,11 @@ function TabChip({
         event.preventDefault();
         onContext(event.clientX, event.clientY);
       }}
-      className={`group flex h-7 w-[168px] shrink-0 items-center gap-1.5 rounded-md px-2 ${
+      className={`group flex h-7 w-[168px] shrink-0 cursor-grab items-center gap-1.5 rounded-md px-2 active:cursor-grabbing ${
         active ? 'bg-surface-3 text-ink' : 'text-ink-soft hover:bg-surface-2'
-      }`}
+      } ${dropEdge === 'before' ? 'border-l border-ink/70' : ''} ${dropEdge === 'after' ? 'border-r border-ink/70' : ''}`}
     >
-      <button type="button" onClick={onSelect} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
         {home ? (
           <House size={13} strokeWidth={1.75} className="shrink-0 text-ink-soft" />
         ) : src ? (
@@ -194,11 +248,16 @@ function TabChip({
           <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${loading ? 'animate-pulse bg-accent' : 'bg-ink-faint/60'}`} />
         )}
         <span className="truncate text-[12px]">{title}</span>
-      </button>
+      </div>
       <button
         type="button"
         title="Fechar"
-        onClick={onClose}
+        draggable={false}
+        onMouseDown={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          onClose();
+        }}
         className="flex h-4 w-4 shrink-0 items-center justify-center rounded opacity-0 hover:bg-white/10 group-hover:opacity-100"
       >
         <X size={11} className="text-ink-faint hover:text-danger" />

@@ -15,6 +15,10 @@ interface OverlayState {
   targetX: number;
   animating: boolean;
   hotExtra: number;
+  /** Last pointer x inside this window, from a real mouse event. */
+  pointerX: number;
+  pointerAt: number;
+  pointerHot: boolean;
 }
 
 const overlays = new Map<number, OverlayState>();
@@ -86,11 +90,6 @@ export function attachSidebarOverlay(win: BrowserWindow): void {
   });
   view.setBackgroundColor('#00000000');
   view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  view.webContents.on('before-mouse-event', (_event, mouse) => {
-    if (mouse.type !== 'mouseDown') return;
-    closeExtensionPopup();
-    if (!win.isDestroyed()) win.webContents.send(IpcChannels.CHROME_DISMISS);
-  });
   win.contentView.addChildView(view);
   view.setVisible(false);
   const state: OverlayState = {
@@ -101,8 +100,19 @@ export function attachSidebarOverlay(win: BrowserWindow): void {
     targetX: -SIDEBAR_WIDTH,
     animating: false,
     hotExtra: 0,
+    pointerX: -1,
+    pointerAt: 0,
+    pointerHot: false,
   };
   overlays.set(win.id, state);
+  view.webContents.on('before-mouse-event', (_event, mouse) => {
+    if (mouse.type === 'mouseMove' || mouse.type === 'mouseDown') {
+      noteSidebarPointer(win, state.offsetX + mouse.x);
+    }
+    if (mouse.type !== 'mouseDown') return;
+    closeExtensionPopup();
+    if (!win.isDestroyed()) win.webContents.send(IpcChannels.CHROME_DISMISS);
+  });
   place(state);
   loadOverlay(view);
   win.on('resize', () => {
@@ -117,6 +127,21 @@ export function detachSidebarOverlay(win: BrowserWindow): void {
 
 export function setSidebarOverlayColor(win: BrowserWindow, _color: string): void {
   overlays.get(win.id)?.view.setBackgroundColor('#00000000');
+}
+
+/** Close when the pointer is past the sidebar. Never open from this: Wayland reports a fake left-edge point. */
+export function noteSidebarPointer(win: BrowserWindow, x: number): void {
+  const state = overlays.get(win.id);
+  if (!state || win.isDestroyed() || !state.shown || !(x > SIDEBAR_WIDTH + 20)) return;
+  state.pointerX = x;
+  state.pointerAt = Date.now();
+  applyHot(state, false);
+}
+
+function applyHot(state: OverlayState, hot: boolean): void {
+  if (hot === state.pointerHot) return;
+  state.pointerHot = hot;
+  if (!state.win.isDestroyed()) state.win.webContents.send(IpcChannels.SIDEBAR_EDGE, hot ? 'enter' : 'away');
 }
 
 export function setSidebarHotExtra(win: BrowserWindow, extra: number): void {
@@ -150,26 +175,22 @@ export function raiseSidebarOverlay(win: BrowserWindow | null): void {
 
 export function startSidebarEdgeWatch(
   getWindow: () => BrowserWindow | null,
-  send: (phase: SidebarEdgePhase) => void,
+  _send: (phase: SidebarEdgePhase) => void,
 ): () => void {
-  let hot = false;
   const timer = setInterval(() => {
     const win = getWindow();
     if (!win || win.isDestroyed() || !win.isFocused()) return;
     const overlay = overlays.get(win.id);
-    const shown = overlay?.shown ?? false;
-    const extra = shown ? (overlay?.hotExtra ?? 0) : 0;
+    if (!overlay) return;
+    // Only close once the pointer has actually left the window. On Wayland the
+    // reported point often sticks to the left edge and was reopening the sidebar.
     const cursor = screen.getCursorScreenPoint();
+    if (cursor.x === 0 && cursor.y === 0) return;
     const bounds = win.getContentBounds();
     const x = cursor.x - bounds.x;
     const y = cursor.y - bounds.y;
-    const inside = x >= 0 && y >= 0 && x <= bounds.width && y <= bounds.height;
-    const openLimit = shown ? SIDEBAR_WIDTH + 24 + extra : EDGE_PX;
-    const closeLimit = shown ? SIDEBAR_WIDTH + 36 + extra : EDGE_PX + 16;
-    const now = inside && x <= (hot ? closeLimit : openLimit);
-    if (now === hot) return;
-    hot = now;
-    send(now ? 'enter' : 'away');
+    const outside = x < -8 || y < -8 || x > bounds.width + 8 || y > bounds.height + 8;
+    if (outside && overlay.shown) applyHot(overlay, false);
   }, 32);
   return () => clearInterval(timer);
 }

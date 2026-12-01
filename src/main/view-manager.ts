@@ -14,9 +14,11 @@ import path from 'node:path';
 import { attachNavigationGuards } from './security';
 import { armWebStore, chromeUserAgent, claimWebStoreNavigation, ensureWebStore, finishWebStore, firefoxUserAgent, injectWebStore, isGoogleSignIn, isWebStore, presentFor, presentGoogle, releaseIdentity, releaseWebStore, userAgentFor } from './webstore';
 import { raiseChromeOverlay } from './chrome-overlay';
-import { raiseExtensionPopup } from './extension-popup';
+import { completeExtensionRedirect, raiseExtensionAuth, raiseExtensionPopup } from './extension-popup';
 import { syncExtensionPage } from './extensions';
-import { raiseSidebarOverlay } from './sidebar-overlay';
+import { publishExtensionHost, publishExtensionHostNow } from './extension-host';
+import { noteSidebarPointer, raiseSidebarOverlay } from './sidebar-overlay';
+import { IpcChannels } from '../shared/channels';
 import {
   paneBounds,
   type ContentBounds,
@@ -33,10 +35,9 @@ const EDGE_PROBE = `(() => {
   window.__kairoBrowserEdge = true;
   let zone = '';
   document.addEventListener('mousemove', (event) => {
-    const next = event.clientX <= 40 ? 'enter' : event.clientX >= 280 ? 'away' : 'band';
+    const next = event.clientX <= 18 ? 'enter' : 'away';
     if (next === zone) return;
     zone = next;
-    if (next === 'band') return;
     console.info('kairobrowser-edge:' + next);
   }, true);
 })()`;
@@ -105,6 +106,7 @@ function pickFavicon(favicons: string[]): string | null {
 
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 const googlePresented = new WeakSet<WebContents>();
+const handedOff = new WeakMap<WebContents, string>();
 
 export class ViewManager {
   private views = new Map<string, ManagedView>();
@@ -166,6 +168,7 @@ export class ViewManager {
         this.emitUpdate(tabId);
       });
     }
+    publishExtensionHost();
   }
 
   /** Login buttons call window.open and then read the result from that window. */
@@ -296,6 +299,18 @@ export class ViewManager {
     });
   }
 
+  closeGuest(webContentsId: number): void {
+    if (!Number.isInteger(webContentsId)) return;
+    for (const [id, managed] of this.views) {
+      if (managed.view.webContents.id !== webContentsId) continue;
+      this.destroyTab(id);
+      if (this.window && !this.window.isDestroyed()) {
+        this.window.webContents.send(IpcChannels.EXTENSION_CLOSE_TAB, id);
+      }
+      return;
+    }
+  }
+
   destroyTab(tabId: string): void {
     const managed = this.views.get(tabId);
     if (!managed) return;
@@ -304,10 +319,12 @@ export class ViewManager {
     this.views.delete(tabId);
     try {
       const wc = managed.view.webContents;
+      this.extensionReturns.delete(wc.id);
       if (!wc.isDestroyed()) wc.close();
     } catch {
       // already destroyed
     }
+    publishExtensionHost();
   }
 
   navigate(tabId: string, url: string): void {
@@ -357,10 +374,82 @@ export class ViewManager {
   private chromeEpoch = 0;
   private foregroundId: string | null = null;
   private lastHttp: { id: number; url: string } | null = null;
+  private extensionReturns = new Map<number, string>();
 
   private notePage(wc: WebContents, url: string): void {
     if (wc.isDestroyed() || !/^https?:/i.test(url)) return;
     this.lastHttp = { id: wc.id, url };
+  }
+
+  browserWindowId(): number {
+    return this.window?.id ?? 1;
+  }
+
+  isWindowFocused(): boolean {
+    return !!this.window && !this.window.isDestroyed() && this.window.isFocused();
+  }
+
+  listTabs(): Array<{
+    id: number;
+    windowId: number;
+    index: number;
+    url: string;
+    title: string;
+    favIconUrl: string;
+    active: boolean;
+    highlighted: boolean;
+    pinned: boolean;
+    audible: boolean;
+    mutedInfo: { muted: boolean };
+    incognito: boolean;
+    status: 'loading' | 'complete';
+    discarded: boolean;
+    autoDiscardable: boolean;
+    groupId: number;
+  }> {
+    if (!this.window || this.window.isDestroyed()) return [];
+    const windowId = this.window.id;
+    const attached = new Set<number>();
+    for (const id of this.attachedIds) {
+      const wc = this.views.get(id)?.view.webContents;
+      if (wc && !wc.isDestroyed()) attached.add(wc.id);
+    }
+    const tabs: ReturnType<ViewManager['listTabs']> = [];
+    for (const [id, managed] of this.views) {
+      const wc = managed.view.webContents;
+      if (wc.isDestroyed()) continue;
+      const url = this.extensionReturns.get(wc.id) || wc.getURL() || '';
+      const foreground = id === this.foregroundId;
+      const page = /^https?:/i.test(url) || url.startsWith('chrome-extension://');
+      if (!page && !foreground) continue;
+      const icon = managed.favicon && managed.favicon.length < 65536 ? managed.favicon : '';
+      tabs.push({
+        id: wc.id,
+        windowId,
+        index: tabs.length,
+        url,
+        title: wc.getTitle() || '',
+        favIconUrl: icon,
+        active: foreground,
+        highlighted: foreground,
+        pinned: false,
+        audible: wc.isCurrentlyAudible(),
+        mutedInfo: { muted: wc.isAudioMuted() },
+        incognito: false,
+        status: wc.isLoading() ? 'loading' : 'complete',
+        discarded: false,
+        autoDiscardable: true,
+        groupId: -1,
+      });
+    }
+    if (tabs.length && !tabs.some((tab) => tab.active)) {
+      const visible = tabs.find((tab) => attached.has(tab.id)) ?? tabs[tabs.length - 1];
+      if (visible) {
+        visible.active = true;
+        visible.highlighted = true;
+      }
+    }
+    return tabs;
   }
 
   activePage(): { id: number; url: string } | null {
@@ -397,6 +486,7 @@ export class ViewManager {
         this.views.get(id)?.view.setVisible(false);
       }
       raiseExtensionPopup(this.window);
+      publishExtensionHost();
       return;
     }
 
@@ -435,6 +525,8 @@ export class ViewManager {
     raiseSidebarOverlay(this.window);
     raiseChromeOverlay(this.window);
     raiseExtensionPopup(this.window);
+    raiseExtensionAuth(this.window);
+    publishExtensionHost();
   }
 
   async captureTab(tabId: string): Promise<string | null> {
@@ -585,33 +677,49 @@ export class ViewManager {
       if (!managed || !this.onUpdate) return;
       managed.favicon = pickFavicon(favicons);
       this.onUpdate(this.snapshot(tabId, managed.view));
+      publishExtensionHost();
     });
     wc.on('did-start-loading', emit);
     wc.on('did-stop-loading', emit);
     wc.on('did-navigate', emit);
     wc.on('did-navigate-in-page', emit);
-    wc.on('will-navigate', (event, url) => {
+    const handoff = (event: { preventDefault: () => void }, url: string) => {
+      if (/^https:\/\/[a-p]{32}\.chromiumapp\.org\b/i.test(url)) {
+        this.extensionReturns.set(wc.id, url);
+        publishExtensionHostNow();
+        completeExtensionRedirect(url);
+        return;
+      }
+      if (handedOff.get(wc) === url) {
+        handedOff.delete(wc);
+        armWebStore(wc, url);
+        return;
+      }
       if (claimWebStoreNavigation(wc, url)) {
         event.preventDefault();
         return;
       }
-      armWebStore(wc, url);
-      if (!isGoogleSignIn(url) && !isWebStore(url)) releaseIdentity(wc);
-      if (!isGoogleSignIn(url)) googlePresented.delete(wc);
-      if (!isGoogleSignIn(url)) presentFor(wc, url);
-      this.useGoogleAgent(event, wc, url);
-    });
-    wc.on('will-redirect', (event, url) => {
-      if (claimWebStoreNavigation(wc, url)) {
-        event.preventDefault();
+      if (isGoogleSignIn(url)) {
+        this.useGoogleAgent(event, wc, url);
         return;
       }
+      const next = userAgentFor(url);
+      const detach = wc.debugger.isAttached() && !isWebStore(url);
+      const changeAgent = wc.getUserAgent() !== next;
+      googlePresented.delete(wc);
+      if (!detach && !changeAgent) {
+        armWebStore(wc, url);
+        return;
+      }
+      event.preventDefault();
+      if (detach) releaseIdentity(wc);
+      wc.setUserAgent(next);
       armWebStore(wc, url);
-      if (!isGoogleSignIn(url) && !isWebStore(url)) releaseIdentity(wc);
-      if (!isGoogleSignIn(url)) googlePresented.delete(wc);
-      if (!isGoogleSignIn(url)) presentFor(wc, url);
-      this.useGoogleAgent(event, wc, url);
-    });
+      handedOff.set(wc, url);
+      if (!wc.isDestroyed()) void wc.loadURL(url, { userAgent: next }).catch(() => undefined);
+    };
+    wc.on('will-navigate', handoff);
+    wc.on('will-redirect', handoff);
     wc.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
       if (!isMainFrame) return;
       if (!isInPlace) {
@@ -634,7 +742,14 @@ export class ViewManager {
       syncExtensionPage(wc.id, url);
       injectWebStore(wc);
     });
-    wc.on('did-fail-load', emit);
+    wc.on('did-fail-load', (_event, _code, _description, validatedURL, isMainFrame) => {
+      if (isMainFrame && /^https:\/\/[a-p]{32}\.chromiumapp\.org\b/i.test(validatedURL) && !this.extensionReturns.has(wc.id)) {
+        this.extensionReturns.set(wc.id, validatedURL);
+        publishExtensionHostNow();
+        completeExtensionRedirect(validatedURL);
+      }
+      emit();
+    });
     const armEdge = () => {
       void wc.executeJavaScript(EDGE_PROBE).catch(() => undefined);
       void wc.executeJavaScript(DISMISS_PROBE).catch(() => undefined);
@@ -655,13 +770,17 @@ export class ViewManager {
       finishWebStore(wc);
       injectWebStore(wc);
     });
-    wc.on('console-message', (details, _level, message) => {
-      const text = details.message || message || '';
+    wc.on('console-message', (event) => {
+      const text = event.message || '';
       if (text.includes('kairobrowser-edge:enter')) this.onEdge?.('enter');
       else if (text.includes('kairobrowser-edge:away')) this.onEdge?.('away');
       else if (text.includes('kairobrowser-dismiss')) this.onDismiss?.();
     });
     wc.on('before-mouse-event', (_event, mouse) => {
+      if ((mouse.type === 'mouseMove' || mouse.type === 'mouseDown') && this.window) {
+        const origin = view.getBounds();
+        noteSidebarPointer(this.window, origin.x + mouse.x);
+      }
       if (mouse.type === 'mouseDown') this.onDismiss?.();
     });
 
@@ -678,6 +797,7 @@ export class ViewManager {
     const managed = this.views.get(tabId);
     if (!managed || !this.onUpdate) return;
     this.onUpdate(this.snapshot(tabId, managed.view));
+    publishExtensionHost();
   }
 
   private snapshot(tabId: string, view: WebContentsView): TabNavigationEvent {

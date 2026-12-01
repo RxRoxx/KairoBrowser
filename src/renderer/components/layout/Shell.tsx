@@ -17,6 +17,7 @@ import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts';
 import { useSidebarPeek } from '../../hooks/useSidebarPeek';
 import { focusAddressBar } from '../../services/focus-address';
 import { runTabCommand } from '../../services/tab-actions';
+import { BookmarkMenu } from '../menu/BookmarkGroupPicker';
 import { BookmarksBar } from '../menu/BookmarksBar';
 import { FindBar } from '../menu/FindBar';
 import { ExtensionsPopup } from '../menu/ExtensionsPopup';
@@ -40,7 +41,6 @@ export function Shell() {
   const updateTab = useBrowserStore((s) => s.updateTab);
   const addHistory = useBrowserStore((s) => s.addHistory);
   const getActiveTab = useBrowserStore((s) => s.getActiveTab);
-  const compactMode = useBrowserStore((s) => s.compactMode);
   const sidebarStyle = useBrowserStore((s) => s.sidebarStyle);
   const activeWorkspaceId = useBrowserStore((s) => s.activeWorkspaceId);
   const sidebarWallet = useBrowserStore((s) => s.sidebarWallet);
@@ -48,6 +48,7 @@ export function Shell() {
   const cryptoPrices = useBrowserStore((s) => s.cryptoPrices);
   const workspaces = useBrowserStore((s) => s.workspaces);
   const favorites = useBrowserStore((s) => s.favorites);
+  const bookmarkGroups = useBrowserStore((s) => s.bookmarkGroups);
   const setActiveWorkspace = useBrowserStore((s) => s.setActiveWorkspace);
 
   const menuOpen = useBrowserStore((s) => s.commandPaletteOpen);
@@ -56,14 +57,15 @@ export function Shell() {
   const quote = useBrowserStore((s) => s.quote);
   const tabMenu = useBrowserStore((s) => s.tabMenu);
   const extensionsMenu = useBrowserStore((s) => s.extensionsMenu);
+  const bookmarkMenu = useBrowserStore((s) => s.bookmarkMenu);
   const siteInfo = useBrowserStore((s) => s.siteInfo);
   const sitePerms = useBrowserStore((s) => s.sitePerms);
   const hydrated = useBrowserStore((s) => s.hydrated);
   const setTabMenu = useBrowserStore((s) => s.setTabMenu);
   const cleanSidebar = sidebarStyle === 'clean';
-  const autoHide = !cleanSidebar && compactMode;
+  const autoHide = !cleanSidebar;
   const { peeking, open, scheduleClose } = useSidebarPeek(autoHide);
-  const sidebarExpanded = cleanSidebar ? sidebarWallet : !autoHide || peeking;
+  const sidebarExpanded = cleanSidebar ? sidebarWallet : peeking;
   const electron = isElectron();
   const quoteTimer = useRef<number | null>(null);
   const holdQuote = useCallback(() => {
@@ -181,14 +183,32 @@ export function Shell() {
     });
   }, [electron]);
 
+  const pointerWasPast = useRef(false);
+  useEffect(() => {
+    if (!electron || !autoHide) return;
+    const onMove = (event: MouseEvent) => {
+      if (event.clientX <= 18) {
+        pointerWasPast.current = false;
+        open();
+        return;
+      }
+      const past = event.clientX > SIDEBAR_WIDTH + 16;
+      if (past && !pointerWasPast.current) scheduleClose();
+      pointerWasPast.current = past;
+    };
+    window.addEventListener('mousemove', onMove, true);
+    return () => window.removeEventListener('mousemove', onMove, true);
+  }, [autoHide, electron, open, scheduleClose]);
+
   useEffect(() => {
     if (!electron || !autoHide) return;
     return getApi().onSidebarEdge((phase) => {
-    if (phase === 'enter') open();
-    else {
+      if (phase === 'enter') {
+        open();
+        return;
+      }
       scheduleClose();
       useBrowserStore.setState({ quote: null });
-    }
     });
   }, [autoHide, electron, open, scheduleClose]);
 
@@ -201,6 +221,7 @@ export function Shell() {
         activeWorkspaceId: state.activeWorkspaceId,
         workspaces: state.workspaces,
         favorites: state.favorites,
+        bookmarkGroups: state.bookmarkGroups,
         sidebarWallet: state.sidebarWallet,
         sidebarTransparent: state.sidebarTransparent,
         cryptoPrices: state.cryptoPrices,
@@ -219,12 +240,11 @@ export function Shell() {
         return;
       }
       if (action.type === 'leave') {
-        if (!useBrowserStore.getState().tabMenu && !useBrowserStore.getState().quote) scheduleClose();
+        if (!useBrowserStore.getState().tabMenu) scheduleClose();
         return;
       }
       if (action.type === 'quote') {
         holdQuote();
-        open();
         useBrowserStore.setState({
           quote: { symbol: action.symbol, x: action.x, bottom: action.bottom },
           commandPaletteOpen: false,
@@ -253,8 +273,11 @@ export function Shell() {
       }
       if (action.type === 'new-tab') handleNewTab();
       if (action.type === 'open-url') navigateActive(action.url);
+      if (action.type === 'delete-favorite') useBrowserStore.getState().removeFavorite(action.id);
+      if (action.type === 'delete-group') useBrowserStore.getState().removeBookmarkGroup(action.id);
+      if (action.type === 'rename-group') useBrowserStore.getState().renameBookmarkGroup(action.id, action.name);
+      if (action.type === 'move-tab') useBrowserStore.getState().moveTab(action.id, action.index);
       if (action.type === 'tab-menu') {
-        open();
         useBrowserStore.getState().setTabMenu({ tabId: action.id, x: action.x, y: action.y });
       }
     });
@@ -314,6 +337,7 @@ export function Shell() {
       if (action.type === 'tab-command') void runTabCommand(action.tabId, action.command);
       if (action.type === 'close-tab-menu') useBrowserStore.getState().setTabMenu(null);
       if (action.type === 'close-extensions-menu') useBrowserStore.getState().setExtensionsMenu(null);
+      if (action.type === 'close-bookmark-menu') useBrowserStore.getState().setBookmarkMenu(null);
       if (action.type === 'extensions-changed') useBrowserStore.getState().bumpExtensions();
       if (action.type === 'quote-hold') holdQuote();
       if (action.type === 'quote-close') releaseQuote();
@@ -321,13 +345,14 @@ export function Shell() {
     const unsubDismiss = api.onChromeDismiss(() => {
       if (chromeDismissGuarded()) return;
       const state = useBrowserStore.getState();
-      if (!state.commandPaletteOpen && !state.browserPanel && !state.tabMenu && !state.extensionsMenu && !state.omnibox && !state.quote && !state.siteInfo) return;
+      if (!state.commandPaletteOpen && !state.browserPanel && !state.tabMenu && !state.extensionsMenu && !state.bookmarkMenu && !state.omnibox && !state.quote && !state.siteInfo) return;
       holdQuote();
       useBrowserStore.setState({
         commandPaletteOpen: false,
         browserPanel: null,
         tabMenu: null,
         extensionsMenu: null,
+        bookmarkMenu: null,
         omnibox: null,
         quote: null,
         siteInfo: null,
@@ -365,6 +390,17 @@ export function Shell() {
         height: 420,
         x: extensionsMenu.x,
         y: extensionsMenu.y,
+      });
+      return;
+    }
+    if (bookmarkMenu) {
+      void api.placeChromeOverlay({
+        kind: 'show',
+        mode: 'context',
+        width: 220,
+        height: 96,
+        x: bookmarkMenu.x,
+        y: bookmarkMenu.y,
       });
       return;
     }
@@ -431,6 +467,7 @@ export function Shell() {
     browserPanel,
     electron,
     extensionsMenu,
+    bookmarkMenu,
     menuOpen,
     omnibox?.x,
     omnibox?.y,
@@ -498,7 +535,12 @@ export function Shell() {
             void getApi().focusTab(id);
           }}
           favorites={favorites}
+          bookmarkGroups={bookmarkGroups}
           onOpenBookmark={navigateActive}
+          onDeleteFavorite={(id) => useBrowserStore.getState().removeFavorite(id)}
+          onDeleteGroup={(id) => useBrowserStore.getState().removeBookmarkGroup(id)}
+          onRenameGroup={(id, name) => useBrowserStore.getState().renameBookmarkGroup(id, name)}
+          onMoveTab={(id, index) => useBrowserStore.getState().moveTab(id, index)}
           onTabContext={(id, x, y) => setTabMenu({ tabId: id, x, y })}
         />
       )}
@@ -510,6 +552,14 @@ export function Shell() {
           y={tabMenu.y}
           onClose={() => setTabMenu(null)}
           onCommand={(command) => void runTabCommand(tabMenu.tabId, command)}
+        />
+      )}
+
+      {!electron && bookmarkMenu && (
+        <BookmarkMenu
+          x={bookmarkMenu.x}
+          y={bookmarkMenu.y}
+          onClose={() => useBrowserStore.getState().setBookmarkMenu(null)}
         />
       )}
 
@@ -527,7 +577,6 @@ export function Shell() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar
-          onSidebarPeek={autoHide ? open : undefined}
           onNavigate={navigateActive}
           onNewTab={handleNewTab}
           onBack={() => {

@@ -9,6 +9,7 @@ import {
   isShellUrl,
   isSiteSettingsUrl,
   type DownloadEvent,
+  type BookmarkGroup,
   type Favorite,
   type HistoryEntry,
   type QuoteSymbol,
@@ -125,6 +126,7 @@ export interface BrowserStore {
   pageHold: PageHoldShot[];
   downloads: DownloadEvent[];
   favorites: Favorite[];
+  bookmarkGroups: BookmarkGroup[];
   bookmarksSeeded: boolean;
   bookmarkSeedVersion: number;
   history: HistoryEntry[];
@@ -134,6 +136,7 @@ export interface BrowserStore {
   showContractActions: boolean;
   tabMenu: TabMenuState | null;
   extensionsMenu: { x: number; y: number } | null;
+  bookmarkMenu: { x: number; y: number } | null;
   extensionsEpoch: number;
   mutedOrigins: string[];
   omnibox: { x: number; y: number; width: number; index: number } | null;
@@ -178,8 +181,10 @@ export interface BrowserStore {
   setSplitRatio: (ratio: number) => void;
   setTabMenu: (menu: TabMenuState | null) => void;
   setExtensionsMenu: (menu: { x: number; y: number } | null) => void;
+  setBookmarkMenu: (menu: { x: number; y: number } | null) => void;
   bumpExtensions: () => void;
   insertTabAfter: (tabId: string, spec?: { url?: string; title?: string; favicon?: string | null }) => TabState | null;
+  moveTab: (tabId: string, index: number) => void;
   togglePinned: (tabId: string) => void;
   toggleTabMuted: (tabId: string) => boolean;
   toggleOriginMuted: (origin: string) => void;
@@ -188,8 +193,12 @@ export interface BrowserStore {
   hibernateOthers: (tabId: string) => void;
   splitBeside: (tabId: string) => void;
 
-  addFavorite: (title: string, url: string, favicon?: string | null) => void;
+  addFavorite: (title: string, url: string, favicon?: string | null, groupId?: string | null) => void;
+  placeBookmark: (groupId: string | null) => void;
+  createBookmarkGroup: (name: string) => string;
   removeFavorite: (id: string) => void;
+  removeBookmarkGroup: (id: string) => void;
+  renameBookmarkGroup: (id: string, name: string) => void;
   addHistory: (title: string, url: string, favicon?: string | null) => void;
   clearHistory: () => void;
   addWatchlist: (address: string, label?: string) => void;
@@ -240,6 +249,7 @@ export const useBrowserStore = create<BrowserStore>()(
       pageHold: [],
       downloads: [],
       favorites: [],
+      bookmarkGroups: [],
       bookmarksSeeded: false,
       bookmarkSeedVersion: 0,
       history: [],
@@ -249,6 +259,7 @@ export const useBrowserStore = create<BrowserStore>()(
       showContractActions: false,
       tabMenu: null,
       extensionsMenu: null,
+      bookmarkMenu: null,
       extensionsEpoch: 0,
       mutedOrigins: [],
       omnibox: null,
@@ -298,6 +309,7 @@ export const useBrowserStore = create<BrowserStore>()(
           commandPaletteOpen: false,
           tabMenu: null,
           extensionsMenu: null,
+          bookmarkMenu: null,
           omnibox: null,
           quote: null,
         }),
@@ -515,7 +527,7 @@ export const useBrowserStore = create<BrowserStore>()(
       setTabMenu: (tabMenu) =>
         set(
           tabMenu
-            ? { tabMenu, commandPaletteOpen: false, browserPanel: null, extensionsMenu: null }
+            ? { tabMenu, commandPaletteOpen: false, browserPanel: null, extensionsMenu: null, bookmarkMenu: null }
             : { tabMenu: null },
         ),
       setExtensionsMenu: (extensionsMenu) =>
@@ -526,10 +538,26 @@ export const useBrowserStore = create<BrowserStore>()(
                 commandPaletteOpen: false,
                 browserPanel: null,
                 tabMenu: null,
+                bookmarkMenu: null,
                 omnibox: null,
                 quote: null,
               }
             : { extensionsMenu: null },
+        ),
+      setBookmarkMenu: (bookmarkMenu) =>
+        set(
+          bookmarkMenu
+            ? {
+                bookmarkMenu,
+                commandPaletteOpen: false,
+                browserPanel: null,
+                tabMenu: null,
+                extensionsMenu: null,
+                omnibox: null,
+                quote: null,
+                siteInfo: null,
+              }
+            : { bookmarkMenu: null },
         ),
       bumpExtensions: () => set((s) => ({ extensionsEpoch: s.extensionsEpoch + 1 })),
 
@@ -553,6 +581,24 @@ export const useBrowserStore = create<BrowserStore>()(
           showContractActions: false,
         }));
         return tab;
+      },
+
+      moveTab: (tabId, index) => {
+        const wsId = get().activeWorkspaceId;
+        set((s) => {
+          const ws = s.workspaces[wsId];
+          const from = ws.tabs.findIndex((tab) => tab.id === tabId);
+          if (from < 0 || index < 0 || from === index) return {};
+          const tabs = [...ws.tabs];
+          const [item] = tabs.splice(from, 1);
+          tabs.splice(Math.min(index, tabs.length), 0, item);
+          return {
+            workspaces: {
+              ...s.workspaces,
+              [wsId]: { ...ws, tabs },
+            },
+          };
+        });
       },
 
       togglePinned: (tabId) => {
@@ -749,23 +795,74 @@ export const useBrowserStore = create<BrowserStore>()(
         }));
       },
 
-      addFavorite: (title, url, favicon = null) => {
+      addFavorite: (title, url, favicon = null, groupId = null) => {
         if (!url || isHomeUrl(url)) return;
-        const fav: Favorite = {
-          id: uid('fav'),
-          title,
-          url,
-          favicon,
-          workspaceId: get().activeWorkspaceId,
-          createdAt: Date.now(),
-        };
+        set((s) => {
+          const existing = s.favorites.find((item) => item.url === url);
+          const fav: Favorite = existing
+            ? {
+                ...existing,
+                title: title || existing.title,
+                favicon: favicon || existing.favicon,
+                groupId,
+              }
+            : {
+                id: uid('fav'),
+                title,
+                url,
+                favicon,
+                workspaceId: get().activeWorkspaceId,
+                createdAt: Date.now(),
+                groupId,
+              };
+          return {
+            favorites: [fav, ...s.favorites.filter((item) => item.url !== url)].slice(0, 200),
+          };
+        });
+      },
+
+      placeBookmark: (groupId) => {
+        const tab = get().getActiveTab();
+        if (!tab || isHomeUrl(tab.url)) return;
+        const existing = get().favorites.find((item) => item.url === tab.url);
+        if (existing && (existing.groupId ?? null) === groupId) {
+          get().removeFavorite(existing.id);
+          return;
+        }
+        get().addFavorite(tab.title, tab.url, tab.favicon, groupId);
+      },
+
+      createBookmarkGroup: (name) => {
+        const trimmed = name.trim().slice(0, 40);
+        if (!trimmed) return '';
+        const id = uid('grp');
         set((s) => ({
-          favorites: [fav, ...s.favorites.filter((f) => f.url !== url)].slice(0, 12),
+          bookmarkGroups: [
+            ...s.bookmarkGroups,
+            { id, name: trimmed, createdAt: Date.now() },
+          ],
         }));
+        return id;
       },
 
       removeFavorite: (id) =>
         set((s) => ({ favorites: s.favorites.filter((f) => f.id !== id) })),
+
+      removeBookmarkGroup: (id) =>
+        set((s) => ({
+          bookmarkGroups: s.bookmarkGroups.filter((group) => group.id !== id),
+          favorites: s.favorites.filter((item) => item.groupId !== id),
+        })),
+
+      renameBookmarkGroup: (id, name) => {
+        const trimmed = name.trim().slice(0, 40);
+        if (!trimmed) return;
+        set((s) => ({
+          bookmarkGroups: s.bookmarkGroups.map((group) =>
+            group.id === id ? { ...group, name: trimmed } : group,
+          ),
+        }));
+      },
 
       addHistory: (title, url, favicon = null) => {
         if (!url || url === 'about:blank' || isHomeUrl(url)) return;
@@ -854,6 +951,7 @@ export const useBrowserStore = create<BrowserStore>()(
         mutedOrigins: s.mutedOrigins,
         sitePerms: s.sitePerms,
         favorites: s.favorites,
+        bookmarkGroups: s.bookmarkGroups,
         bookmarksSeeded: s.bookmarksSeeded,
         bookmarkSeedVersion: s.bookmarkSeedVersion,
         history: s.history,
@@ -891,6 +989,7 @@ export const useBrowserStore = create<BrowserStore>()(
               ? (JSON.parse(raw) as {
                   state?: {
                     favorites?: Favorite[];
+                    bookmarkGroups?: BookmarkGroup[];
                     bookmarksSeeded?: boolean;
                     bookmarkSeedVersion?: number;
                     history?: HistoryEntry[];
@@ -909,6 +1008,7 @@ export const useBrowserStore = create<BrowserStore>()(
             const data = parsed?.state;
             if (data) {
               if (Array.isArray(data.favorites)) state.favorites = data.favorites;
+              if (Array.isArray(data.bookmarkGroups)) state.bookmarkGroups = data.bookmarkGroups;
               if (typeof data.bookmarksSeeded === 'boolean') state.bookmarksSeeded = data.bookmarksSeeded;
               if (typeof data.bookmarkSeedVersion === 'number') state.bookmarkSeedVersion = data.bookmarkSeedVersion;
               if (Array.isArray(data.history)) state.history = data.history;
@@ -969,7 +1069,7 @@ export const useBrowserStore = create<BrowserStore>()(
               workspaceId: 'solana' as WorkspaceId,
               createdAt: Date.now(),
             }));
-          const favorites = [...state.favorites, ...missing].slice(0, 12);
+          const favorites = [...state.favorites, ...missing].slice(0, 200);
           queueMicrotask(() => {
             useBrowserStore.setState({
               favorites,

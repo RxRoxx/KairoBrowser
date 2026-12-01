@@ -25,6 +25,12 @@ export interface WorkspaceState {
   splitRatio: number;
 }
 
+export interface BookmarkGroup {
+  id: string;
+  name: string;
+  createdAt: number;
+}
+
 export interface Favorite {
   id: string;
   title: string;
@@ -32,6 +38,8 @@ export interface Favorite {
   workspaceId: WorkspaceId;
   createdAt: number;
   favicon?: string | null;
+  /** Empty means the Favorites folder. */
+  groupId?: string | null;
 }
 
 export interface HistoryEntry {
@@ -81,6 +89,7 @@ export interface SidebarSnapshot {
   activeWorkspaceId: WorkspaceId;
   workspaces: Record<WorkspaceId, WorkspaceState>;
   favorites: Favorite[];
+  bookmarkGroups?: BookmarkGroup[];
   sidebarWallet?: boolean;
   sidebarTransparent?: boolean;
   cryptoPrices?: boolean;
@@ -99,7 +108,11 @@ export type SidebarAction =
   | { type: 'close-tab'; id: string }
   | { type: 'new-tab' }
   | { type: 'open-url'; url: string }
-  | { type: 'tab-menu'; id: string; x: number; y: number };
+  | { type: 'tab-menu'; id: string; x: number; y: number }
+  | { type: 'delete-favorite'; id: string }
+  | { type: 'delete-group'; id: string }
+  | { type: 'rename-group'; id: string; name: string }
+  | { type: 'move-tab'; id: string; index: number };
 
 export type SidebarEdgePhase = 'enter' | 'away';
 
@@ -179,8 +192,10 @@ export interface ChromeSnapshot {
   downloads: DownloadEvent[];
   addressDraft: string;
   pageZoom: number;
+  bookmarkGroups: BookmarkGroup[];
   tabMenu: TabMenuState | null;
   extensionsMenu: { x: number; y: number } | null;
+  bookmarkMenu: { x: number; y: number } | null;
   mutedOrigins: string[];
   omnibox: { x: number; y: number; width: number; index: number } | null;
   quote: { symbol: QuoteSymbol; x: number; bottom: number } | null;
@@ -197,6 +212,7 @@ export type ChromeAction =
   | { type: 'tab-command'; tabId: string; command: TabMenuCommand }
   | { type: 'close-tab-menu' }
   | { type: 'close-extensions-menu' }
+  | { type: 'close-bookmark-menu' }
   | { type: 'extensions-changed' }
   | { type: 'quote-hold' }
   | { type: 'quote-close' }

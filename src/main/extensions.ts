@@ -4,7 +4,8 @@ import path from 'node:path';
 import { IpcChannels } from '../shared/channels';
 import type { BrowserExtension, ExtensionCatalog, ExtensionCommand, ExtensionResult } from '../shared/extensions';
 import { crxToZip, unzip, zipDirectory } from './crx';
-import { closeExtensionPopup, openExtensionPopup } from './extension-popup';
+import { grantActiveTab, noteExtensionClick, publishExtensionHostNow } from './extension-host';
+import { closeExtensionPopup, extensionHasPopup, openExtensionPopup } from './extension-popup';
 import { installExtensionShim } from './extension-shim';
 
 interface SavedExtension {
@@ -321,10 +322,14 @@ export async function syncExtensionPage(tabId: number, url: string): Promise<num
 async function wakeBackground(ext: { url: string; manifest: { background?: { service_worker?: string } } }, ses: Session): Promise<void> {
   if (!ext.manifest.background?.service_worker || !ext.url) return;
   const scope = ext.url.endsWith('/') ? ext.url : `${ext.url}/`;
-  try {
-    await ses.serviceWorkers.startWorkerForScope(scope);
-  } catch {
-    // The worker is already running, or this build has no service worker for that scope.
+  // The first start races the extension registration and fails. A short retry lets the worker stay up.
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      await ses.serviceWorkers.startWorkerForScope(scope);
+      return;
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
   }
 }
 
@@ -359,6 +364,7 @@ export async function restoreExtensions(): Promise<void> {
     }
   }
   writeRegistry(items);
+  publishExtensionHostNow();
 }
 
 export function listExtensions(): ExtensionCatalog {
@@ -491,6 +497,7 @@ async function loadFromDirectory(
     };
     next.push(saved);
     writeRegistry(next);
+    publishExtensionHostNow();
     return { ok: true, extension: infoFromRecord(saved) ?? undefined };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'Could not load that extension.' };
@@ -575,6 +582,7 @@ export async function setExtensionEnabled(id: string, enabled: boolean): Promise
     item.id = ext.id;
     item.enabled = true;
     writeRegistry(items);
+    publishExtensionHostNow();
     return { ok: true, extension: infoFromRecord(item) ?? undefined };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'Could not enable that extension.' };
@@ -676,8 +684,6 @@ function findGuestPage(): { id: number; url: string } | null {
   let found: { id: number; url: string } | null = null;
   for (const page of webContents.getAllWebContents()) {
     if (page.isDestroyed()) continue;
-    const type = page.getType();
-    if (type === 'window' || type === 'backgroundPage') continue;
     const url = page.getURL();
     if (!/^https?:/i.test(url) || isAppRenderer(url)) continue;
     found = { id: page.id, url };
@@ -724,6 +730,13 @@ export async function openInstalledExtension(id: string, tabId?: number, pageUrl
     const bound = await syncExtensionPage(pageId, url);
     if (typeof bound === 'number') popupTab = bound;
   }
-  const opened = openExtensionPopup(parent, loaded.id, popupTab);
+  if (!extensionHasPopup(loaded.id)) {
+    const tab = typeof popupTab === 'number' ? popupTab : -1;
+    grantActiveTab(loaded.id, tab, url);
+    noteExtensionClick(loaded.id, tab);
+    await wakeBackground(loaded, session.defaultSession);
+    return { ok: true };
+  }
+  const opened = openExtensionPopup(parent, loaded.id, popupTab, url);
   return opened.ok ? { ok: true } : { ok: false, error: opened.error };
 }

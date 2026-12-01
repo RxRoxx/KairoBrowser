@@ -1,10 +1,17 @@
-import { BrowserWindow, session, WebContentsView, type Extension } from 'electron';
+import { BrowserWindow, session, webContents, WebContentsView, type Extension, type WebContents } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
 import { IpcChannels } from '../shared/channels';
+import { grantActiveTab } from './extension-host';
+import { firefoxUserAgent, isGoogleSignIn, presentFor, presentGoogle, userAgentFor } from './webstore';
 
 let popup: WebContentsView | null = null;
 let popupId: string | null = null;
 let popupWin: BrowserWindow | null = null;
 let onResize: (() => void) | null = null;
+let authView: WebContentsView | null = null;
+let authWin: BrowserWindow | null = null;
+let onAuthResize: (() => void) | null = null;
 
 export function closeExtensionPopup(): void {
   const current = popup;
@@ -34,10 +41,20 @@ export function raiseExtensionPopup(win: BrowserWindow | null): void {
   win.contentView.addChildView(popup);
 }
 
+export function raiseExtensionAuth(win: BrowserWindow | null): void {
+  if (!win || win.isDestroyed() || !authView || authWin?.id !== win.id) return;
+  win.contentView.addChildView(authView);
+}
+
 export function extensionPopupContains(win: BrowserWindow, x: number, y: number): boolean {
   if (!popup || popupWin?.id !== win.id || !popup.getVisible()) return false;
   const bounds = popup.getBounds();
   return x >= bounds.x && y >= bounds.y && x < bounds.x + bounds.width && y < bounds.y + bounds.height;
+}
+
+export function extensionHasPopup(id: string): boolean {
+  const ext = session.defaultSession.extensions.getExtension(id);
+  return !!(ext && popupPage(ext));
 }
 
 function popupPage(ext: Extension): string | null {
@@ -108,7 +125,7 @@ function errorPage(message: string): string {
   return `<!doctype html><html><body style="margin:0;background:#1c1c1c;color:#f4f4f5;font:14px sans-serif;padding:24px">${text}</body></html>`;
 }
 
-export function openExtensionPopup(parent: BrowserWindow, id: string, tabId?: number): { ok: boolean; error?: string } {
+export function openExtensionPopup(parent: BrowserWindow, id: string, tabId?: number, pageUrl?: string): { ok: boolean; error?: string } {
   const ext = session.defaultSession.extensions.getExtension(id);
   if (!ext) return { ok: false, error: 'That extension is not loaded.' };
   const url = popupPage(ext);
@@ -137,16 +154,23 @@ export function openExtensionPopup(parent: BrowserWindow, id: string, tabId?: nu
   popupWin = parent;
 
   const wc = view.webContents;
-  wc.setWindowOpenHandler(({ url: openUrl }) => {
+  wc.setWindowOpenHandler(({ url: openUrl, frameName }) => {
+    if (frameName === 'kairo-auth' && /^https?:\/\//i.test(openUrl)) {
+      beginExtensionAuth(wc, openUrl);
+      return { action: 'deny' };
+    }
     if ((/^https?:\/\//i.test(openUrl) || openUrl.startsWith('chrome-extension://')) && !parent.isDestroyed()) {
       parent.webContents.send(IpcChannels.NEW_WINDOW_REQUEST, { url: openUrl });
     }
     return { action: 'deny' };
   });
-  const closesItself = url.includes('popup-fenix');
-  wc.on('console-message', (details, _level, message) => {
-    const text = typeof details === 'object' && details && 'message' in details ? String(details.message) : String(message || '');
-    if (closesItself && text.includes('kairo-close-popup') && popup === view) closeExtensionPopup();
+  wc.on('console-message', (event) => {
+    const text = String(event.message || '');
+    if (text.includes('kairo-close-popup') && popup === view) {
+      setTimeout(() => {
+        if (popup === view) closeExtensionPopup();
+      }, 80);
+    }
   });
   wc.on('will-navigate', (event, target) => {
     if (target.startsWith(`chrome-extension://${id}`) || target.startsWith('data:')) return;
@@ -175,8 +199,8 @@ export function openExtensionPopup(parent: BrowserWindow, id: string, tabId?: nu
   apply();
   onResize = apply;
   parent.on('resize', onResize);
-  wc.on('console-message', (details, _level, message) => {
-    const text = typeof details === 'object' && details && 'message' in details ? String(details.message) : String(message || '');
+  wc.on('console-message', (event) => {
+    const text = String(event.message || '');
     const sized = /^kairo-popup-size (\d+) (\d+)$/.exec(text);
     if (!sized || popup !== view || parent.isDestroyed()) return;
     const next = { width: Number(sized[1]), height: Number(sized[2]) };
@@ -195,8 +219,10 @@ export function openExtensionPopup(parent: BrowserWindow, id: string, tabId?: nu
     if (!tabId || tabId < 0) return url;
     const parsed = new URL(url);
     parsed.searchParams.set('tabId', String(tabId));
+    if (pageUrl && /^https?:\/\//i.test(pageUrl)) parsed.searchParams.set('pageUrl', pageUrl);
     return parsed.toString();
   })();
+  grantActiveTab(id, tabId ?? -1, pageUrl || '');
   void wc.loadURL(popupUrl).catch((error: unknown) => {
     if (popup !== view || wc.isDestroyed()) return;
     const message = error instanceof Error ? error.message : 'Could not open this extension.';
@@ -204,4 +230,172 @@ export function openExtensionPopup(parent: BrowserWindow, id: string, tabId?: nu
   });
   wc.focus();
   return { ok: true };
+}
+
+const EXTENSION_REDIRECT = /^https:\/\/([a-p]{32})\.chromiumapp\.org\b/i;
+const authRequests = new Map<string, string>();
+
+/** A background script is waiting for this login. The answer is written where it can read it. */
+export function expectAuthResult(extensionId: string, requestId: string): void {
+  if (!/^[a-p]{32}$/i.test(extensionId) || !/^[a-z0-9]+$/i.test(requestId)) return;
+  authRequests.set(requestId, extensionId);
+}
+
+function writeAuthResult(redirect: string | null): void {
+  if (!authRequests.size) return;
+  for (const [requestId, extensionId] of authRequests) {
+    const ext = session.defaultSession.extensions.getExtension(extensionId);
+    if (!ext) continue;
+    const file = path.join(ext.path, `kairo-auth-${requestId}.txt`);
+    try {
+      fs.writeFileSync(file, redirect || '');
+      setTimeout(() => {
+        fs.rm(file, () => undefined);
+      }, 30_000);
+    } catch {
+      // The extension keeps waiting until its own timeout.
+    }
+  }
+  authRequests.clear();
+}
+
+/** The address Google sends back to an extension. It is not a real website. */
+export function completeExtensionRedirect(url: string): boolean {
+  const id = EXTENSION_REDIRECT.exec(url)?.[1];
+  if (!id) return false;
+  writeAuthResult(url);
+  const payload = JSON.stringify(url);
+  for (const contents of webContents.getAllWebContents()) {
+    if (contents.isDestroyed()) continue;
+    let current = '';
+    try {
+      current = contents.getURL();
+    } catch {
+      current = '';
+    }
+    if (!current.startsWith(`chrome-extension://${id}/`)) continue;
+    void contents.executeJavaScript(`window.__kairoAuthDone && window.__kairoAuthDone(${payload})`).catch(() => undefined);
+  }
+  return true;
+}
+
+function placeAuth(parent: BrowserWindow, view: WebContentsView): void {
+  if (parent.isDestroyed()) return;
+  const [width, height] = parent.getContentSize();
+  const w = Math.max(360, Math.min(480, width - 24));
+  const h = Math.max(480, Math.min(720, height - 80));
+  view.setBounds({
+    x: Math.max(8, Math.round((width - w) / 2)),
+    y: Math.max(48, Math.round((height - h) / 2)),
+    width: w,
+    height: h,
+  });
+}
+
+function closeAuthView(): void {
+  const view = authView;
+  const win = authWin;
+  const resize = onAuthResize;
+  authView = null;
+  authWin = null;
+  onAuthResize = null;
+  if (win && resize && !win.isDestroyed()) win.removeListener('resize', resize);
+  if (!view) return;
+  try {
+    if (win && !win.isDestroyed()) win.contentView.removeChildView(view);
+  } catch {
+    // The window is already gone.
+  }
+  if (!view.webContents.isDestroyed()) view.webContents.close();
+}
+
+/** Open the login page an extension asked for and hand the redirect back to its popup. */
+export function beginExtensionAuth(opener: WebContents, url: string): void {
+  if (!/^https?:\/\//i.test(url) || opener.isDestroyed()) return;
+  const parent = BrowserWindow.fromWebContents(opener);
+  if (!parent || parent.isDestroyed()) return;
+  closeAuthView();
+  const view = new WebContentsView({
+    webPreferences: {
+      session: opener.session,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  view.setBackgroundColor('#ffffff');
+  authView = view;
+  authWin = parent;
+  const wc = view.webContents;
+  let settled = false;
+  let presented = isGoogleSignIn(url);
+  const finish = (redirect: string | null) => {
+    if (settled) return;
+    settled = true;
+    const payload = JSON.stringify(redirect);
+    if (!opener.isDestroyed()) {
+      void opener.executeJavaScript(`window.__kairoAuthDone && window.__kairoAuthDone(${payload})`).catch(() => undefined);
+    }
+    writeAuthResult(redirect);
+    closeAuthView();
+  };
+  const continueInView = (target: string) => {
+    if (wc.isDestroyed()) return;
+    if (isGoogleSignIn(target) && !presented) {
+      presented = true;
+      void presentGoogle(wc).then(() => {
+        if (!wc.isDestroyed()) void wc.loadURL(target, { userAgent: firefoxUserAgent() }).catch(() => undefined);
+      });
+      return;
+    }
+    void wc.loadURL(target, { userAgent: userAgentFor(target) }).catch(() => undefined);
+  };
+  const watch = (event: { preventDefault: () => void }, target: string) => {
+    if (EXTENSION_REDIRECT.test(target)) {
+      event.preventDefault();
+      finish(target);
+      return;
+    }
+    if (!isGoogleSignIn(target) || presented || wc.isDestroyed()) return;
+    presented = true;
+    event.preventDefault();
+    void presentGoogle(wc).then(() => {
+      if (!wc.isDestroyed()) void wc.loadURL(target, { userAgent: firefoxUserAgent() }).catch(() => undefined);
+    });
+  };
+  wc.on('will-navigate', watch);
+  wc.on('will-redirect', watch);
+  wc.on('did-navigate', (_event, target) => {
+    if (EXTENSION_REDIRECT.test(target)) finish(target);
+  });
+  wc.on('did-fail-load', (_event, _code, _description, validatedURL, isMainFrame) => {
+    if (isMainFrame && EXTENSION_REDIRECT.test(validatedURL)) finish(validatedURL);
+  });
+  wc.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && input.key === 'Escape') {
+      event.preventDefault();
+      finish(null);
+    }
+  });
+  wc.setWindowOpenHandler((details) => {
+    if (EXTENSION_REDIRECT.test(details.url)) {
+      finish(details.url);
+      return { action: 'deny' };
+    }
+    if (/^https?:\/\//i.test(details.url)) continueInView(details.url);
+    return { action: 'deny' };
+  });
+  onAuthResize = () => {
+    if (authView === view) placeAuth(parent, view);
+  };
+  parent.on('resize', onAuthResize);
+  placeAuth(parent, view);
+  parent.contentView.addChildView(view);
+  presentFor(wc, url);
+  const ready = presented ? presentGoogle(wc) : Promise.resolve();
+  void ready.then(() => {
+    if (wc.isDestroyed()) return undefined;
+    return wc.loadURL(url, { userAgent: userAgentFor(url) });
+  });
+  wc.focus();
 }

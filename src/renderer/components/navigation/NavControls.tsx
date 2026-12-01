@@ -9,7 +9,8 @@ import { useBrowserStore } from '../../stores/browser-store';
 const TOP_ORDER: QuoteSymbol[] = ['SOL', 'BTC', 'ETH'];
 
 function TopBarPrices() {
-  const enabled = useBrowserStore((s) => s.topBarPrices);
+  const cryptoPrices = useBrowserStore((s) => s.cryptoPrices);
+  const enabled = useBrowserStore((s) => s.topBarPrices) && cryptoPrices;
   const coins = useBrowserStore((s) => s.topBarCoins);
   const [quotes, setQuotes] = useState<Quote[]>([]);
 

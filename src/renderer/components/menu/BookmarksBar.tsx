@@ -5,7 +5,7 @@ export function BookmarksBar({ onNavigate }: { onNavigate: (url: string) => void
   const shown = useBrowserStore((s) => s.bookmarksBar);
   const favorites = useBrowserStore((s) => s.favorites);
   if (!shown) return null;
-  const items = favorites.filter((fav) => !isHomeUrl(fav.url)).slice(0, 12);
+  const items = favorites.filter((fav) => !isHomeUrl(fav.url) && !fav.groupId).slice(0, 12);
   return (
     <div className="no-drag flex h-8 shrink-0 items-center gap-1 overflow-x-auto border-b border-line-soft bg-surface-1 px-2">
       {items.length === 0 && (

@@ -11,6 +11,7 @@ export const IpcChannels = {
   SET_LAYOUT: 'kairobrowser:set-layout',
   FOCUS_TAB: 'kairobrowser:focus-tab',
   OPEN_EXTERNAL: 'kairobrowser:open-external',
+  TOKEN_DESCRIPTION: 'kairobrowser:token-description',
   GET_TAB_STATE: 'kairobrowser:get-tab-state',
   SAVE_SESSION: 'kairobrowser:save-session',
   LOAD_SESSION: 'kairobrowser:load-session',
@@ -53,6 +54,7 @@ export const IpcChannels = {
   TAB_CRASHED: 'kairobrowser:tab-crashed',
   DOWNLOAD_UPDATED: 'kairobrowser:download-updated',
   NEW_WINDOW_REQUEST: 'kairobrowser:new-window-request',
+  EXTENSION_CLOSE_TAB: 'kairobrowser:extension-close-tab',
 } as const;
 
 export type IpcChannel = (typeof IpcChannels)[keyof typeof IpcChannels];

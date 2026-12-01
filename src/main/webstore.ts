@@ -104,6 +104,7 @@ function firefoxPageSource(): string {
     define('vendor', () => '');
     define('platform', () => ${JSON.stringify(platform)});
     define('userAgentData', () => undefined);
+    define('webdriver', () => false);
   })();`;
 }
 

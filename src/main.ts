@@ -7,6 +7,7 @@ import { ViewManager } from './main/view-manager';
 import {
   attachSidebarOverlay,
   detachSidebarOverlay,
+  noteSidebarPointer,
   startSidebarEdgeWatch,
 } from './main/sidebar-overlay';
 import { attachChromeOverlay, chromeOverlayContains, detachChromeOverlay } from './main/chrome-overlay';
@@ -18,6 +19,8 @@ import {
 import { hardenSession } from './main/security';
 import { closeExtensionPopup, extensionPopupContains } from './main/extension-popup';
 import { ensureDefaultExtensions, loadExtensionsInto, restoreExtensions } from './main/extensions';
+import { installExtensionActions } from './main/extension-actions';
+import { installExtensionHost } from './main/extension-host';
 import { IpcChannels } from './shared/channels';
 import { chromeUserAgent } from './main/webstore';
 
@@ -27,11 +30,15 @@ if (started) {
 
 const nextProfile = path.join(app.getPath('appData'), 'KairoBrowser');
 const previousProfile = path.join(app.getPath('appData'), 'KairoOs');
-if (!fs.existsSync(nextProfile) && fs.existsSync(previousProfile)) {
-  app.setPath('userData', previousProfile);
-}
+app.setPath(
+  'userData',
+  !fs.existsSync(nextProfile) && fs.existsSync(previousProfile) ? previousProfile : nextProfile,
+);
+app.setName('KairoOS');
+process.title = 'KairoOS';
 
 app.commandLine.appendSwitch('silent-debugger-extension-api');
+app.commandLine.appendSwitch('class', 'KairoOS');
 
 const contexts = new Map<number, ViewManager>();
 
@@ -77,6 +84,9 @@ async function openWindow(incognito = false, fresh = false, openUrl?: string): P
     if (!win.isDestroyed()) win.webContents.send(IpcChannels.CHROME_DISMISS);
   });
   win.webContents.on('before-mouse-event', (_event, mouse) => {
+    if (mouse.type === 'mouseMove' || mouse.type === 'mouseDown') {
+      noteSidebarPointer(win, mouse.x);
+    }
     if (mouse.type !== 'mouseDown' || win.isDestroyed()) return;
     if (chromeOverlayContains(win, mouse.x, mouse.y)) return;
     if (extensionPopupContains(win, mouse.x, mouse.y)) return;
@@ -102,6 +112,8 @@ app.whenReady().then(async () => {
   // Shared workers ignore the per-page agent and would send "Electron".
   // Axiom's pulse socket then answers 404 and the columns stay empty.
   app.userAgentFallback = chromeUserAgent();
+  installExtensionHost(() => contexts.values());
+  installExtensionActions(() => contexts.values());
   await restoreExtensions();
   registerIpcHandlers(viewsFor, (incognito, openUrl) => {
     void openWindow(incognito, true, openUrl);

@@ -23,6 +23,13 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 3847,
     strictPort: true,
+    proxy: {
+      '/dex-details': {
+        target: 'https://io.dexscreener.com',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/dex-details/, '/dex/pair-details/v4'),
+      },
+    },
   },
   preview: {
     host: '127.0.0.1',

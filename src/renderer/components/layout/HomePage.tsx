@@ -18,6 +18,7 @@ import {
   getTheme,
   inkOn,
   resetTheme,
+  setCornerStyle,
   setDeviceTheme,
   setThemeColor,
   useTheme,
@@ -293,6 +294,25 @@ export function HomePage({ onNavigate }: { onNavigate?: (url: string) => void })
             Device
           </button>
 
+          <div className="grid grid-cols-2 gap-2">
+            {(['sharp', 'round'] as const).map((style) => {
+              const selected = theme.corners === style;
+              return (
+                <button
+                  key={style}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setCornerStyle(style)}
+                  className={`h-9 rounded-lg text-[12.5px] font-medium ring-1 ring-white/15 ${
+                    selected ? 'bg-white/15 text-ink' : 'text-ink-faint'
+                  }`}
+                >
+                  {style === 'sharp' ? 'Sharp' : 'Round'}
+                </button>
+              );
+            })}
+          </div>
+
           <button
             type="button"
             role="switch"
@@ -373,35 +393,48 @@ export function HomePage({ onNavigate }: { onNavigate?: (url: string) => void })
           <button
             type="button"
             role="switch"
-            aria-checked={topBarPrices}
-            onClick={toggleTopBarPrices}
-            className="flex h-9 items-center justify-between rounded-lg px-2.5 text-[12.5px] text-ink ring-1 ring-white/15"
+            aria-checked={topBarPrices && cryptoPrices}
+            aria-disabled={!cryptoPrices}
+            disabled={!cryptoPrices}
+            onClick={() => {
+              if (!cryptoPrices) return;
+              toggleTopBarPrices();
+            }}
+            className={`flex h-9 items-center justify-between rounded-lg px-2.5 text-[12.5px] ring-1 ring-white/15 ${
+              cryptoPrices ? 'text-ink' : 'cursor-not-allowed text-ink-faint'
+            }`}
           >
             <span>Top bar prices</span>
             <span
               className={`flex h-5 w-9 items-center rounded-full p-0.5 ${
-                topBarPrices ? 'bg-white/80' : 'bg-white/15'
+                topBarPrices && cryptoPrices ? 'bg-white/80' : 'bg-white/15'
               }`}
             >
               <span
                 className={`h-4 w-4 rounded-full bg-[#16171a] transition-transform ${
-                  topBarPrices ? 'translate-x-4' : 'translate-x-0'
+                  topBarPrices && cryptoPrices ? 'translate-x-4' : 'translate-x-0'
                 }`}
               />
             </span>
           </button>
           <div className="grid grid-cols-3 gap-2">
             {(['SOL', 'BTC', 'ETH'] as const).map((symbol) => {
-              const on = topBarCoins.includes(symbol);
+              const on = topBarCoins.includes(symbol) && cryptoPrices;
               return (
                 <button
                   key={symbol}
                   type="button"
                   aria-pressed={on}
-                  onClick={() => toggleTopBarCoin(symbol)}
+                  disabled={!cryptoPrices}
+                  onClick={() => {
+                    if (!cryptoPrices) return;
+                    toggleTopBarCoin(symbol);
+                  }}
                   className={`h-8 rounded-lg text-[12px] font-medium ring-1 ring-white/15 ${
                     on ? 'bg-white/15 text-ink' : 'text-ink-faint'
-                  } ${topBarPrices ? '' : 'opacity-50'}`}
+                  } ${topBarPrices && cryptoPrices ? '' : 'opacity-50'} ${
+                    cryptoPrices ? '' : 'cursor-not-allowed'
+                  }`}
                 >
                   {symbol}
                 </button>

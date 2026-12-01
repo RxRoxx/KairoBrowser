@@ -21,17 +21,27 @@ export const THEME_COLORS: ThemeColor[] = [
 ];
 
 export type ThemeMode = 'default' | 'color' | 'device';
+export type CornerStyle = 'sharp' | 'round';
 
 export interface ThemeState {
   mode: ThemeMode;
   colorId: string | null;
   accent: string | null;
+  corners: CornerStyle;
 }
 
 const STORAGE_KEY = 'kairobrowser-theme';
 const LEGACY_THEME_KEY = 'tradeos-theme';
 
 const listeners = new Set<() => void>();
+
+function cornerStyle(value: unknown): CornerStyle {
+  return value === 'round' ? 'round' : 'sharp';
+}
+
+function defaultTheme(corners: CornerStyle = 'sharp'): ThemeState {
+  return { mode: 'default', colorId: null, accent: null, corners };
+}
 
 function readStored(): ThemeState {
   try {
@@ -40,21 +50,25 @@ function readStored(): ThemeState {
       raw = localStorage.getItem(LEGACY_THEME_KEY);
       if (raw) localStorage.setItem(STORAGE_KEY, raw);
     }
-    if (!raw) return { mode: 'default', colorId: null, accent: null };
-    const parsed = JSON.parse(raw) as ThemeState;
+    if (!raw) return defaultTheme();
+    const parsed = JSON.parse(raw) as Partial<ThemeState>;
+    const corners = cornerStyle(parsed.corners);
     if (
       parsed.mode === 'color' &&
       parsed.accent &&
       parsed.accent.toLowerCase() !== '#ffffff' &&
       parsed.colorId !== 'white'
     ) {
-      return parsed;
+      return { mode: 'color', colorId: parsed.colorId ?? null, accent: parsed.accent, corners };
     }
-    if (parsed.mode === 'device') return parsed;
+    if (parsed.mode === 'device' && parsed.accent) {
+      return { mode: 'device', colorId: null, accent: parsed.accent, corners };
+    }
+    return defaultTheme(corners);
   } catch {
     // Ignore a broken saved theme.
   }
-  return { mode: 'default', colorId: null, accent: null };
+  return defaultTheme();
 }
 
 let state: ThemeState = readStored();
@@ -88,15 +102,19 @@ export function useTheme(): ThemeState {
 }
 
 export function setThemeColor(color: ThemeColor): void {
-  persist({ mode: 'color', colorId: color.id, accent: color.accent });
+  persist({ mode: 'color', colorId: color.id, accent: color.accent, corners: state.corners });
 }
 
 export function setDeviceTheme(accent: string): void {
-  persist({ mode: 'device', colorId: null, accent });
+  persist({ mode: 'device', colorId: null, accent, corners: state.corners });
 }
 
 export function resetTheme(): void {
-  persist({ mode: 'default', colorId: null, accent: null });
+  persist(defaultTheme(state.corners));
+}
+
+export function setCornerStyle(corners: CornerStyle): void {
+  persist({ ...state, corners });
 }
 
 function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
@@ -173,6 +191,7 @@ function inkColors(accent: string): { ink: string; soft: string; faint: string }
 }
 
 export function applyTheme(theme: ThemeState): void {
+  document.documentElement.dataset.corners = theme.corners === 'round' ? 'round' : 'sharp';
   const accent = theme.mode === 'default' ? null : theme.accent;
   if (!accent || accent.toLowerCase() === '#ffffff') {
     clearPaint(THEME_VARS);

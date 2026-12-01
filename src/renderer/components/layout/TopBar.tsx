@@ -2,14 +2,11 @@ import {
   Columns2,
   Download,
   EllipsisVertical,
-  PanelLeftClose,
   PanelLeftOpen,
   Puzzle,
-  Star,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { BrowserExtension } from '../../../shared/extensions';
-import { isHomeUrl } from '../../../shared/types';
 import { isIncognitoWindow } from '../../incognito';
 import { guardChromeDismiss } from '../../services/chrome-sync';
 import { getApi, isElectron } from '../../services/ipc';
@@ -43,9 +40,7 @@ export function TopBar({
   onToggleSplit,
   onNewTab,
 }: Props) {
-  const compactMode = useBrowserStore((s) => s.compactMode);
   const cleanSidebar = useBrowserStore((s) => s.sidebarStyle === 'clean');
-  const toggleCompactMode = useBrowserStore((s) => s.toggleCompactMode);
   const menuOpen = useBrowserStore((s) => s.commandPaletteOpen);
   const panelOpen = useBrowserStore((s) => s.browserPanel);
   const setMenuOpen = useBrowserStore((s) => s.setCommandPaletteOpen);
@@ -54,11 +49,7 @@ export function TopBar({
   const extensionsMenu = useBrowserStore((s) => s.extensionsMenu);
   const extensionsEpoch = useBrowserStore((s) => s.extensionsEpoch);
   const [pinnedExtensions, setPinnedExtensions] = useState<BrowserExtension[]>([]);
-  const addFavorite = useBrowserStore((s) => s.addFavorite);
-  const removeFavorite = useBrowserStore((s) => s.removeFavorite);
-  const favorites = useBrowserStore((s) => s.favorites);
   const setSplitRatio = useBrowserStore((s) => s.setSplitRatio);
-  const tab = useBrowserStore((s) => s.getActiveTab());
   const ws = useBrowserStore((s) => s.getActiveWorkspace());
 
   useEffect(() => {
@@ -98,25 +89,14 @@ export function TopBar({
     <header className="drag-region flex h-11 shrink-0 items-center gap-2 border-b border-line-soft px-2 chrome-blur">
       <div className="no-drag flex items-center gap-2" onMouseEnter={onSidebarPeek}>
         {!cleanSidebar && (
-          <IconButton
-            title={
-              compactMode
-                ? 'Fixar sidebar (⌘B) — agora abre ao hover na esquerda'
-                : 'Auto-hide sidebar (⌘B) — slide ao hover'
-            }
-            onClick={toggleCompactMode}
-          >
-            {compactMode ? (
-              <PanelLeftOpen size={14} strokeWidth={1.75} />
-            ) : (
-              <PanelLeftClose size={14} strokeWidth={1.75} />
-            )}
+          <IconButton title="Abre ao passar o rato na esquerda">
+            <PanelLeftOpen size={14} strokeWidth={1.75} />
           </IconButton>
         )}
 
-        {!cleanSidebar && compactMode && (
+        {!cleanSidebar && (
           <div className="mr-1 flex items-center border-r border-line-soft pr-2">
-            <Logo className="h-6" />
+            <Logo className="h-[18px]" />
           </div>
         )}
       </div>
@@ -134,26 +114,6 @@ export function TopBar({
       </div>
 
       <div className="no-drag flex items-center gap-0.5">
-        <IconButton
-          title={
-            tab && favorites.some((fav) => fav.url === tab.url)
-              ? 'Remover dos favoritos'
-              : 'Adicionar aos favoritos'
-          }
-          active={Boolean(tab && favorites.some((fav) => fav.url === tab.url))}
-          onClick={() => {
-            if (!tab || isHomeUrl(tab.url)) return;
-            const existing = favorites.find((fav) => fav.url === tab.url);
-            if (existing) removeFavorite(existing.id);
-            else addFavorite(tab.title, tab.url, tab.favicon);
-          }}
-        >
-          <Star
-            size={14}
-            strokeWidth={1.75}
-            fill={tab && favorites.some((fav) => fav.url === tab.url) ? 'currentColor' : 'none'}
-          />
-        </IconButton>
         {pinnedExtensions.map((item) => (
           <IconButton
             key={item.id}
@@ -256,6 +216,7 @@ export function TopBar({
                 commandPaletteOpen: true,
                 browserPanel: null,
                 extensionsMenu: null,
+                bookmarkMenu: null,
                 omnibox: null,
                 quote: null,
               });
