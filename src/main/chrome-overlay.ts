@@ -5,7 +5,8 @@ import { IpcChannels } from '../shared/channels';
 
 interface OverlayState {
   win: BrowserWindow;
-  view: WebContentsView;
+  view: WebContentsView | null;
+  incognito: boolean;
   mode: 'off' | 'menu' | 'dialog' | 'context';
   width: number;
   height: number;
@@ -19,12 +20,13 @@ interface OverlayState {
   ready: boolean;
   pending: ChromeOverlayPlace | null;
   pendingResize: ChromeOverlayPlace | null;
+  releaseTimer: ReturnType<typeof setTimeout> | null;
 }
 
 const overlays = new Map<number, OverlayState>();
 
 function layout(state: OverlayState): void {
-  if (state.win.isDestroyed() || state.mode === 'off') return;
+  if (!state.view || state.win.isDestroyed() || state.mode === 'off') return;
   const [width, height] = state.win.getContentSize();
   if (state.mode === 'context') {
     const w = Math.max(120, Math.min(Math.round(state.width), Math.max(120, width - 16)));
@@ -51,16 +53,18 @@ function layout(state: OverlayState): void {
 }
 
 function raise(state: OverlayState): void {
-  if (state.win.isDestroyed() || state.mode === 'off' || !state.view.getVisible()) return;
+  if (!state.view || state.win.isDestroyed() || state.mode === 'off' || !state.view.getVisible()) return;
   state.win.contentView.addChildView(state.view);
 }
 
 function showSized(state: OverlayState, width: number, height: number): void {
+  if (!state.view) return;
   const showing = state.view.getVisible();
   state.width = width;
   state.height = height;
   layout(state);
   if (showing) return;
+  state.view.webContents.setBackgroundThrottling(false);
   state.view.setVisible(true);
   raise(state);
 }
@@ -82,6 +86,8 @@ function applyPlace(state: OverlayState, request: ChromeOverlayPlace): void {
   } else if (state.anchorBottom == null && typeof request.y === 'number') {
     state.y = request.y;
   }
+  if (!state.view || state.view.webContents.isDestroyed()) return;
+  const view = state.view;
   if (request.kind === 'resize') {
     if (state.mode === 'off' || request.mode !== state.mode) {
       state.pendingResize = request;
@@ -89,7 +95,7 @@ function applyPlace(state: OverlayState, request: ChromeOverlayPlace): void {
     }
     const width = Math.round(request.width ?? state.width);
     const height = Math.round(request.height ?? state.height);
-    if (state.view.getVisible() && state.width === width && state.height === height) {
+    if (view.getVisible() && state.width === width && state.height === height) {
       layout(state);
       return;
     }
@@ -97,7 +103,7 @@ function applyPlace(state: OverlayState, request: ChromeOverlayPlace): void {
     return;
   }
 
-  if (request.mode !== 'off' && request.mode === state.mode && state.view.getVisible()) {
+  if (request.mode !== 'off' && request.mode === state.mode && view.getVisible()) {
     if (typeof request.width === 'number') state.width = Math.round(request.width);
     if (typeof request.height === 'number') state.height = Math.round(request.height);
     layout(state);
@@ -107,7 +113,8 @@ function applyPlace(state: OverlayState, request: ChromeOverlayPlace): void {
   state.mode = request.mode;
   if (request.mode === 'off') {
     state.pendingResize = null;
-    state.view.setVisible(false);
+    view.setVisible(false);
+    view.webContents.setBackgroundThrottling(true);
     return;
   }
   const queued = state.pendingResize;
@@ -144,25 +151,65 @@ function loadOverlay(view: WebContentsView, incognito: boolean): void {
   );
 }
 
-export function attachChromeOverlay(win: BrowserWindow, incognito = false): void {
+function releaseChromeView(state: OverlayState): void {
+  const view = state.view;
+  if (!view) return;
+  state.view = null;
+  state.ready = false;
+  state.pendingResize = null;
+  try {
+    if (!state.win.isDestroyed()) state.win.contentView.removeChildView(view);
+  } catch {
+    // The window is already closing.
+  }
+  if (!view.webContents.isDestroyed()) view.webContents.close();
+}
+
+function scheduleChromeRelease(state: OverlayState): void {
+  if (state.releaseTimer) clearTimeout(state.releaseTimer);
+  state.releaseTimer = setTimeout(() => {
+    state.releaseTimer = null;
+    if (state.mode === 'off') releaseChromeView(state);
+  }, 12_000);
+}
+
+function ensureChromeView(state: OverlayState): WebContentsView {
+  if (state.view && !state.view.webContents.isDestroyed()) return state.view;
   const view = new WebContentsView({
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
-      session: win.webContents.session,
+      session: state.win.webContents.session,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
-      backgroundThrottling: false,
+      backgroundThrottling: true,
     },
   });
   view.setBackgroundColor('#00000000');
   view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.contentView.addChildView(view);
+  state.win.contentView.addChildView(view);
   view.setVisible(false);
+  state.view = view;
+  state.ready = false;
+  view.webContents.on('did-finish-load', () => {
+    if (state.view !== view) return;
+    state.ready = true;
+    if (state.pending) {
+      const next = state.pending;
+      state.pending = null;
+      applyPlace(state, next);
+    }
+  });
+  loadOverlay(view, state.incognito);
+  return view;
+}
+
+export function attachChromeOverlay(win: BrowserWindow, incognito = false): void {
   const state: OverlayState = {
     win,
-    view,
+    view: null,
+    incognito,
     mode: 'off',
     width: 322,
     height: 420,
@@ -173,17 +220,9 @@ export function attachChromeOverlay(win: BrowserWindow, incognito = false): void
     ready: false,
     pending: null,
     pendingResize: null,
+    releaseTimer: null,
   };
   overlays.set(win.id, state);
-  view.webContents.on('did-finish-load', () => {
-    state.ready = true;
-    if (state.pending) {
-      const next = state.pending;
-      state.pending = null;
-      applyPlace(state, next);
-    }
-  });
-  loadOverlay(view, incognito);
   win.on('resize', () => {
     if (state.mode === 'off') return;
     layout(state);
@@ -192,17 +231,31 @@ export function attachChromeOverlay(win: BrowserWindow, incognito = false): void
 }
 
 export function detachChromeOverlay(win: BrowserWindow): void {
+  const state = overlays.get(win.id);
+  if (state?.releaseTimer) clearTimeout(state.releaseTimer);
+  if (state) releaseChromeView(state);
   overlays.delete(win.id);
 }
 
 export function setChromeOverlayColor(win: BrowserWindow, _color: string): void {
-  overlays.get(win.id)?.view.setBackgroundColor('#00000000');
+  overlays.get(win.id)?.view?.setBackgroundColor('#00000000');
 }
 
 export function placeChromeOverlay(win: BrowserWindow, request: ChromeOverlayPlace): void {
   const state = overlays.get(win.id);
-  if (!state) return;
-  if (!state.ready && request.mode !== 'off') {
+  if (!state || state.win.isDestroyed()) return;
+  if (request.mode === 'off') {
+    if (state.view) applyPlace(state, request);
+    else state.mode = 'off';
+    scheduleChromeRelease(state);
+    return;
+  }
+  if (state.releaseTimer) {
+    clearTimeout(state.releaseTimer);
+    state.releaseTimer = null;
+  }
+  ensureChromeView(state);
+  if (!state.ready) {
     state.pending = request;
     return;
   }
@@ -211,7 +264,7 @@ export function placeChromeOverlay(win: BrowserWindow, request: ChromeOverlayPla
 
 export function chromeOverlayContains(win: BrowserWindow, x: number, y: number): boolean {
   const state = overlays.get(win.id);
-  if (!state || state.mode === 'off' || !state.view.getVisible()) return false;
+  if (!state?.view || state.mode === 'off' || !state.view.getVisible()) return false;
   const bounds = state.view.getBounds();
   return x >= bounds.x && y >= bounds.y && x < bounds.x + bounds.width && y < bounds.y + bounds.height;
 }
@@ -219,9 +272,11 @@ export function chromeOverlayContains(win: BrowserWindow, x: number, y: number):
 export function raiseChromeOverlay(win: BrowserWindow | null): void {
   if (!win) return;
   const state = overlays.get(win.id);
-  if (state) raise(state);
+  if (state?.view) raise(state);
 }
 
 export function sendChromeState(win: BrowserWindow, snapshot: ChromeSnapshot): void {
-  overlays.get(win.id)?.view.webContents.send(IpcChannels.CHROME_STATE, snapshot);
+  const view = overlays.get(win.id)?.view;
+  if (!view || view.webContents.isDestroyed()) return;
+  view.webContents.send(IpcChannels.CHROME_STATE, snapshot);
 }

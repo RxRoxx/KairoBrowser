@@ -1,6 +1,16 @@
 import { BrowserWindow, Menu, type Session } from 'electron';
+import fs from 'node:fs';
 import path from 'node:path';
 import { getSecureWebPreferences } from './security';
+
+function windowIcon(): string | undefined {
+  const candidates = [
+    path.join(process.resourcesPath, 'icon.png'),
+    path.join(process.cwd(), 'assets/icon.png'),
+    path.join(__dirname, '../../assets/icon.png'),
+  ];
+  return candidates.find((file) => fs.existsSync(file));
+}
 
 export function createMainWindow(options?: {
   incognito?: boolean;
@@ -15,8 +25,9 @@ export function createMainWindow(options?: {
     height: 900,
     minWidth: 960,
     minHeight: 640,
-    backgroundColor: '#0c0d0f',
+    backgroundColor: '#101010',
     title: incognito ? 'KairoBrowser — Incognito' : 'KairoBrowser',
+    icon: windowIcon(),
     autoHideMenuBar: true,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: { x: 14, y: 14 },

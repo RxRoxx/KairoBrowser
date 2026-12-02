@@ -29,7 +29,9 @@ export function HomePage({ onNavigate }: { onNavigate?: (url: string) => void })
   const shownUrl = useRef<string | null>(null);
   const userChanged = useRef(false);
   const initialPrefs = readHomePrefs();
-  const [bg, setBg] = useState<string | null>(null);
+  const [bg, setBg] = useState<string | null>(
+    HOME_BACKGROUNDS.find((item) => item.id === initialPrefs.preset)?.src ?? null,
+  );
   const [preset, setPreset] = useState<HomeBackgroundId | null>(initialPrefs.preset);
   const [showBrand, setShowBrand] = useState(initialPrefs.showBrand);
   const [open, setOpen] = useState(false);

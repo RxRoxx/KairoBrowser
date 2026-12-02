@@ -149,7 +149,7 @@ export class ViewManager {
         nodeIntegration: false,
         sandbox: true,
         webSecurity: true,
-        backgroundThrottling: false,
+        backgroundThrottling: true,
       },
     });
 
@@ -640,6 +640,7 @@ export class ViewManager {
     if (!managed || !this.window || this.attachedIds.has(tabId)) return;
     this.window.contentView.addChildView(managed.view);
     this.attachedIds.add(tabId);
+    if (!managed.view.webContents.isDestroyed()) managed.view.webContents.setBackgroundThrottling(false);
   }
 
   private detach(tabId: string): void {
@@ -648,6 +649,7 @@ export class ViewManager {
     const managed = this.views.get(tabId);
     const win = this.window;
     if (!managed || !win || win.isDestroyed()) return;
+    if (!managed.view.webContents.isDestroyed()) managed.view.webContents.setBackgroundThrottling(true);
     try {
       win.contentView.removeChildView(managed.view);
     } catch {

@@ -12,6 +12,8 @@ const config: ForgeConfig = {
     asar: true,
     name: 'KairoOS',
     executableName: 'KairoOS',
+    icon: './assets/icon.png',
+    extraResource: ['./assets/icon.png'],
   },
   rebuildConfig: {},
   makers: [

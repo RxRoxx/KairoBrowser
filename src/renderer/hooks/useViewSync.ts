@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { isShellUrl, type ContentBounds } from '../../shared/types';
 import { isIncognitoWindow } from '../incognito';
 import { siteOrigin, tabIsMuted } from '../services/tab-actions';
@@ -18,19 +18,69 @@ export function useViewSync(bounds: ContentBounds) {
   const mutedOrigins = useBrowserStore((s) => s.mutedOrigins);
 
   const knownTabs = useRef(new Set<string>());
+  const warmUntil = useRef(new Map<string, number>());
+  const showing = useRef<string[]>([]);
+  const [sweep, setSweep] = useState(0);
   const ws = workspaces[activeWorkspaceId];
   const electron = isElectron();
+
+  // A tab that just left the screen stays loaded for a short while, then its
+  // process is dropped. The tab, its address and its title stay in the bar.
+  useEffect(() => {
+    if (!electron) return;
+    const next: string[] = [];
+    if (ws.activeTabId) next.push(ws.activeTabId);
+    if (ws.splitEnabled && ws.secondaryTabId) next.push(ws.secondaryTabId);
+    const until = Date.now() + 30_000;
+    let arm = false;
+    for (const id of showing.current) {
+      if (!next.includes(id)) {
+        warmUntil.current.set(id, until);
+        arm = true;
+      }
+    }
+    showing.current = next;
+    if (!arm) return;
+    const timer = window.setTimeout(() => setSweep((value) => value + 1), 30_000);
+    return () => window.clearTimeout(timer);
+  }, [electron, ws.activeTabId, ws.secondaryTabId, ws.splitEnabled]);
 
   // Create / destroy WebContentsViews to match store tabs
   useEffect(() => {
     if (!electron) return;
     const api = getApi();
+    const state = useBrowserStore.getState();
+    const activeId = state.activeWorkspaceId;
+    const visible = new Set<string>();
+    const activeWs = state.workspaces[activeId];
+    if (activeWs.activeTabId) visible.add(activeWs.activeTabId);
+    if (activeWs.splitEnabled && activeWs.secondaryTabId) visible.add(activeWs.secondaryTabId);
+    const now = Date.now();
+    let changed = false;
+    const nextWorkspaces = { ...state.workspaces };
+    for (const id of Object.keys(nextWorkspaces) as Array<keyof typeof nextWorkspaces>) {
+      const workspace = nextWorkspaces[id];
+      let local = false;
+      const tabs = workspace.tabs.map((tab) => {
+        if (tab.hibernated || tab.pinned || isShellUrl(tab.url)) return tab;
+        const onScreen = id === activeId && visible.has(tab.id);
+        const warm = (warmUntil.current.get(tab.id) ?? 0) > now;
+        if (onScreen || warm) return tab;
+        local = true;
+        changed = true;
+        return { ...tab, hibernated: true };
+      });
+      if (local) nextWorkspaces[id] = { ...workspace, tabs };
+    }
+    if (changed) useBrowserStore.setState({ workspaces: nextWorkspaces });
+
+    const live = useBrowserStore.getState();
     const allTabIds = new Set<string>();
 
-    for (const workspace of Object.values(workspaces)) {
+    for (const workspace of Object.values(live.workspaces)) {
       for (const tab of workspace.tabs) {
         allTabIds.add(tab.id);
-        if (tab.hibernated) {
+        if (tab.hibernated || isShellUrl(tab.url)) {
           if (knownTabs.current.has(tab.id)) {
             knownTabs.current.delete(tab.id);
             void api.destroyTab(tab.id);
@@ -39,7 +89,7 @@ export function useViewSync(bounds: ContentBounds) {
         }
         if (!knownTabs.current.has(tab.id)) {
           knownTabs.current.add(tab.id);
-          const muted = tabIsMuted(tab, useBrowserStore.getState().mutedOrigins);
+          const muted = tabIsMuted(tab, live.mutedOrigins);
           void api.createTab(tab.id, tab.url).then(() => {
             if (muted) void api.setAudioMuted(tab.id, true);
           });
@@ -53,7 +103,7 @@ export function useViewSync(bounds: ContentBounds) {
         void api.destroyTab(id);
       }
     }
-  }, [electron, workspaces]);
+  }, [electron, sweep, workspaces]);
 
   useEffect(() => {
     if (!electron) return;

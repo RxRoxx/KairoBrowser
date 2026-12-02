@@ -1,18 +1,17 @@
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap');
 @import 'tailwindcss';
 
 @theme {
   --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
 
-  --color-surface-0: #0c0d0f;
-  --color-surface-1: #121316;
-  --color-surface-2: #18191c;
-  --color-surface-3: #222326;
-  --color-surface-4: #2a2b2e;
+  --color-surface-0: #101010;
+  --color-surface-1: #141414;
+  --color-surface-2: #1a1a1a;
+  --color-surface-3: #222222;
+  --color-surface-4: #2a2a2a;
 
-  --color-line: #2e2f33;
-  --color-line-soft: #222326;
+  --color-line: #2c2c2c;
+  --color-line-soft: #222222;
 
   --color-ink: #f5f6f7;
   --color-ink-soft: #c8cbd0;
@@ -65,6 +64,17 @@ html[data-corners='round'] {
     font: inherit;
   }
 
+  button {
+    appearance: none;
+    outline: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button:focus,
+  button:focus-visible {
+    outline: none;
+  }
+
   ::selection {
     background: var(--color-accent-glow);
     color: var(--color-ink);
@@ -109,13 +119,11 @@ html[data-corners='round'] {
   }
 
   .chrome-blur {
-    background: var(--color-surface-1);
+    background: #141414;
   }
 
   .sidebar-glass {
-    background: color-mix(in srgb, var(--color-surface-1) 62%, transparent);
-    backdrop-filter: blur(28px) saturate(1.2);
-    -webkit-backdrop-filter: blur(28px) saturate(1.2);
+    background: #141414;
   }
 
   .load-shine {
@@ -129,6 +137,41 @@ html[data-corners='round'] {
     );
     animation: load-shine 1.05s ease-in-out infinite;
   }
+}
+
+html {
+  color-scheme: dark;
+  accent-color: #f5f6f7;
+}
+
+button,
+input,
+textarea,
+select,
+[role='button'] {
+  appearance: none !important;
+  outline: none !important;
+  -webkit-tap-highlight-color: transparent;
+  accent-color: #f5f6f7;
+}
+
+button:hover,
+button:focus,
+button:focus-visible,
+button:active,
+input:focus,
+input:focus-visible,
+textarea:focus,
+textarea:focus-visible,
+select:focus,
+select:focus-visible,
+[role='button']:hover,
+[role='button']:focus,
+[role='button']:focus-visible,
+[role='button']:active {
+  outline: none !important;
+  outline-offset: 0 !important;
+  box-shadow: none !important;
 }
 
 @keyframes load-shine {

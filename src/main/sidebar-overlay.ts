@@ -9,7 +9,9 @@ const EDGE_PX = 56;
 
 interface OverlayState {
   win: BrowserWindow;
-  view: WebContentsView;
+  view: WebContentsView | null;
+  ready: boolean;
+  releaseTimer: ReturnType<typeof setTimeout> | null;
   shown: boolean;
   offsetX: number;
   targetX: number;
@@ -24,7 +26,7 @@ interface OverlayState {
 const overlays = new Map<number, OverlayState>();
 
 function place(state: OverlayState): void {
-  if (state.win.isDestroyed()) return;
+  if (!state.view || state.win.isDestroyed()) return;
   const [, height] = state.win.getContentSize();
   state.view.setBounds({
     x: Math.round(state.offsetX),
@@ -35,7 +37,7 @@ function place(state: OverlayState): void {
 }
 
 function raise(state: OverlayState): void {
-  if (state.win.isDestroyed() || !state.view.getVisible()) return;
+  if (!state.view || state.win.isDestroyed() || !state.view.getVisible()) return;
   state.win.contentView.addChildView(state.view);
 }
 
@@ -45,7 +47,10 @@ function step(state: OverlayState): void {
     state.offsetX = state.targetX;
     place(state);
     state.animating = false;
-    if (state.targetX < 0) state.view.setVisible(false);
+    if (state.targetX < 0 && state.view) {
+      state.view.setVisible(false);
+      if (!state.view.webContents.isDestroyed()) state.view.webContents.setBackgroundThrottling(true);
+    }
     return;
   }
   state.offsetX += Math.sign(delta) * Math.min(36, Math.abs(delta));
@@ -76,25 +81,75 @@ function loadOverlay(view: WebContentsView): void {
   );
 }
 
-export function attachSidebarOverlay(win: BrowserWindow): void {
+function releaseSidebarView(state: OverlayState): void {
+  const view = state.view;
+  if (!view) return;
+  state.view = null;
+  state.ready = false;
+  state.animating = false;
+  try {
+    if (!state.win.isDestroyed()) state.win.contentView.removeChildView(view);
+  } catch {
+    // The window is already closing.
+  }
+  if (!view.webContents.isDestroyed()) view.webContents.close();
+}
+
+function scheduleSidebarRelease(state: OverlayState): void {
+  if (state.releaseTimer) clearTimeout(state.releaseTimer);
+  state.releaseTimer = setTimeout(() => {
+    state.releaseTimer = null;
+    if (!state.shown) releaseSidebarView(state);
+  }, 12_000);
+}
+
+function ensureSidebarView(state: OverlayState): WebContentsView {
+  if (state.view && !state.view.webContents.isDestroyed()) return state.view;
   const view = new WebContentsView({
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
-      session: win.webContents.session,
+      session: state.win.webContents.session,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
-      backgroundThrottling: false,
+      backgroundThrottling: true,
     },
   });
   view.setBackgroundColor('#00000000');
   view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.contentView.addChildView(view);
+  state.win.contentView.addChildView(view);
   view.setVisible(false);
+  state.view = view;
+  state.ready = false;
+  view.webContents.on('before-mouse-event', (_event, mouse) => {
+    if (mouse.type === 'mouseMove' || mouse.type === 'mouseDown') {
+      noteSidebarPointer(state.win, state.offsetX + mouse.x);
+    }
+    if (mouse.type !== 'mouseDown') return;
+    closeExtensionPopup();
+    if (!state.win.isDestroyed()) state.win.webContents.send(IpcChannels.CHROME_DISMISS);
+  });
+  view.webContents.on('did-finish-load', () => {
+    if (state.view !== view) return;
+    state.ready = true;
+    if (!state.shown) return;
+    view.webContents.setBackgroundThrottling(false);
+    view.setVisible(true);
+    raise(state);
+    animateTo(state, 0);
+  });
+  place(state);
+  loadOverlay(view);
+  return view;
+}
+
+export function attachSidebarOverlay(win: BrowserWindow): void {
   const state: OverlayState = {
     win,
-    view,
+    view: null,
+    ready: false,
+    releaseTimer: null,
     shown: false,
     offsetX: -SIDEBAR_WIDTH,
     targetX: -SIDEBAR_WIDTH,
@@ -105,28 +160,21 @@ export function attachSidebarOverlay(win: BrowserWindow): void {
     pointerHot: false,
   };
   overlays.set(win.id, state);
-  view.webContents.on('before-mouse-event', (_event, mouse) => {
-    if (mouse.type === 'mouseMove' || mouse.type === 'mouseDown') {
-      noteSidebarPointer(win, state.offsetX + mouse.x);
-    }
-    if (mouse.type !== 'mouseDown') return;
-    closeExtensionPopup();
-    if (!win.isDestroyed()) win.webContents.send(IpcChannels.CHROME_DISMISS);
-  });
-  place(state);
-  loadOverlay(view);
   win.on('resize', () => {
-    if (!view.getVisible()) return;
+    if (!state.view?.getVisible()) return;
     place(state);
   });
 }
 
 export function detachSidebarOverlay(win: BrowserWindow): void {
+  const state = overlays.get(win.id);
+  if (state?.releaseTimer) clearTimeout(state.releaseTimer);
+  if (state) releaseSidebarView(state);
   overlays.delete(win.id);
 }
 
 export function setSidebarOverlayColor(win: BrowserWindow, _color: string): void {
-  overlays.get(win.id)?.view.setBackgroundColor('#00000000');
+  overlays.get(win.id)?.view?.setBackgroundColor('#00000000');
 }
 
 /** Close when the pointer is past the sidebar. Never open from this: Wayland reports a fake left-edge point. */
@@ -151,26 +199,36 @@ export function setSidebarHotExtra(win: BrowserWindow, extra: number): void {
 }
 
 export function sendSidebarState(win: BrowserWindow, snapshot: SidebarSnapshot): void {
-  overlays.get(win.id)?.view.webContents.send(IpcChannels.SIDEBAR_STATE, snapshot);
+  const view = overlays.get(win.id)?.view;
+  if (!view || view.webContents.isDestroyed()) return;
+  view.webContents.send(IpcChannels.SIDEBAR_STATE, snapshot);
 }
 
 export function setSidebarOverlayVisible(win: BrowserWindow, visible: boolean): void {
   const state = overlays.get(win.id);
-  if (!state) return;
+  if (!state || state.win.isDestroyed()) return;
   state.shown = visible;
   if (visible) {
-    state.view.setVisible(true);
+    if (state.releaseTimer) {
+      clearTimeout(state.releaseTimer);
+      state.releaseTimer = null;
+    }
+    const view = ensureSidebarView(state);
+    if (!state.ready || view.webContents.isDestroyed()) return;
+    view.webContents.setBackgroundThrottling(false);
+    view.setVisible(true);
     raise(state);
     animateTo(state, 0);
     return;
   }
-  animateTo(state, -SIDEBAR_WIDTH);
+  if (state.view) animateTo(state, -SIDEBAR_WIDTH);
+  scheduleSidebarRelease(state);
 }
 
 export function raiseSidebarOverlay(win: BrowserWindow | null): void {
   if (!win) return;
   const state = overlays.get(win.id);
-  if (state) raise(state);
+  if (state?.view) raise(state);
 }
 
 export function startSidebarEdgeWatch(

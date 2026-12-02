@@ -37,6 +37,10 @@ app.setPath(
 app.setName('KairoOS');
 process.title = 'KairoOS';
 
+app.commandLine.appendSwitch(
+  'disable-features',
+  'SpareRendererForSitePerProcess,BackForwardCache',
+);
 app.commandLine.appendSwitch('silent-debugger-extension-api');
 app.commandLine.appendSwitch('class', 'KairoOS');
 
@@ -114,12 +118,12 @@ app.whenReady().then(async () => {
   app.userAgentFallback = chromeUserAgent();
   installExtensionHost(() => contexts.values());
   installExtensionActions(() => contexts.values());
-  await restoreExtensions();
   registerIpcHandlers(viewsFor, (incognito, openUrl) => {
     void openWindow(incognito, true, openUrl);
   });
+  const restoring = restoreExtensions();
   openWindow(false);
-  void ensureDefaultExtensions();
+  void restoring.then(() => ensureDefaultExtensions());
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) openWindow(false);

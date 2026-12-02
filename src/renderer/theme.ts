@@ -139,8 +139,8 @@ export function mixHex(from: string, to: string, amount: number): string {
   return `#${channel(a.r, b.r)}${channel(a.g, b.g)}${channel(a.b, b.b)}`;
 }
 
-const GRAY_SURFACE_0 = '#0c0d0f';
-const GRAY_SURFACE_1 = '#121316';
+const GRAY_SURFACE_0 = '#101010';
+const GRAY_SURFACE_1 = '#141414';
 
 function paint(name: string, value: string): void {
   document.documentElement.style.setProperty(name, value);

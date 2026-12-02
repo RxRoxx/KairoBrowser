@@ -279,9 +279,16 @@ export const useBrowserStore = create<BrowserStore>()(
         }
         const ws = get().workspaces[id];
         const tab = ws.tabs.find((item) => item.id === ws.activeTabId);
+        const tabs = ws.tabs.map((item) =>
+          item.hibernated &&
+          (item.id === ws.activeTabId || (ws.splitEnabled && item.id === ws.secondaryTabId))
+            ? { ...item, hibernated: false }
+            : item,
+        );
         set({
           activeWorkspaceId: id,
           sidebarWallet: false,
+          workspaces: { ...get().workspaces, [id]: { ...ws, tabs } },
           showContractActions: false,
           addressDraft: tab && !isHomeUrl(tab.url) ? addressBarValue(tab.url) : '',
         });
