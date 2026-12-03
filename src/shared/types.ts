@@ -234,6 +234,8 @@ export interface ChromeOverlayPlace {
   y?: number;
   /** When right, x is the right edge to keep pinned as the panel changes width. */
   anchor?: 'left' | 'right' | 'bottom';
+  /** Suggestions sit above the page but typing stays in the address bar. */
+  keepFocus?: boolean;
 }
 
 export type AddressKind = 'url' | 'search' | 'solana';

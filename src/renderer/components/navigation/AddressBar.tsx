@@ -194,11 +194,18 @@ export function AddressBar({ onNavigate }: Props) {
             }
           }}
           onFocus={(event) => {
+            const field = event.currentTarget;
+            const keep = field.dataset.keep === '1';
+            delete field.dataset.keep;
             setFocused(true);
+            if (keep) return;
             setEditing(false);
             setArmed(false);
-            const field = event.currentTarget;
-            requestAnimationFrame(() => field.select());
+            const typedBefore = field.value;
+            requestAnimationFrame(() => {
+              if (document.activeElement !== field || field.value !== typedBefore) return;
+              field.select();
+            });
             if (isSolanaAddress(addressDraft)) setShowContractActions(true);
           }}
           onBlur={() => {

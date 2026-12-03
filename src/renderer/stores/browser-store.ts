@@ -403,12 +403,19 @@ export const useBrowserStore = create<BrowserStore>()(
         }
 
         const idx = ws.tabs.findIndex((t) => t.id === tabId);
-        const nextTabs = ws.tabs.filter((t) => t.id !== tabId);
+        let nextTabs = ws.tabs.filter((t) => t.id !== tabId);
         let nextActive = ws.activeTabId;
         if (ws.activeTabId === tabId) {
           const fallback = nextTabs[Math.max(0, idx - 1)] ?? nextTabs[0];
           nextActive = fallback?.id ?? null;
         }
+        const splitStays = ws.splitEnabled && ws.secondaryTabId !== tabId;
+        const awake = new Set<string>();
+        if (nextActive) awake.add(nextActive);
+        if (splitStays && ws.secondaryTabId) awake.add(ws.secondaryTabId);
+        nextTabs = nextTabs.map((tab) =>
+          awake.has(tab.id) && tab.hibernated ? { ...tab, hibernated: false } : tab,
+        );
 
         set((s) => ({
           workspaces: {
@@ -747,6 +754,12 @@ export const useBrowserStore = create<BrowserStore>()(
         const activeStill = tabs.some((tab) => tab.id === ws.activeTabId);
         const activeTabId = activeStill ? ws.activeTabId : tabId;
         const secondaryGone = ws.secondaryTabId != null && !tabs.some((tab) => tab.id === ws.secondaryTabId);
+        const awake = new Set<string>();
+        if (activeTabId) awake.add(activeTabId);
+        if (!secondaryGone && ws.secondaryTabId) awake.add(ws.secondaryTabId);
+        tabs = tabs.map((tab) =>
+          awake.has(tab.id) && tab.hibernated ? { ...tab, hibernated: false } : tab,
+        );
         const active = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
         set((s) => ({
           workspaces: {

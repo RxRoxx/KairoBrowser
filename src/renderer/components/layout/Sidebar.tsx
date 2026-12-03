@@ -199,7 +199,7 @@ function BookmarkFolders({
   onContextFavorite?: (favorite: Favorite, event: MouseEvent) => void;
   onContextGroup?: (id: string, event: MouseEvent) => void;
 }) {
-  const [closed, setClosed] = useState<Record<string, boolean>>({});
+  const [opened, setOpened] = useState<Record<string, boolean>>({});
   const pages = favorites.filter((fav) => fav.url && !isHomeUrl(fav.url));
   const sections = groups.map((group) => ({
     id: group.id,
@@ -210,12 +210,12 @@ function BookmarkFolders({
   return (
     <div className="mb-2 space-y-1.5">
       {sections.map((section) => {
-        const open = !closed[section.id];
+        const open = opened[section.id] === true;
         return (
           <div key={section.id} className="rounded-xl bg-white/[0.05] py-0.5">
             <button
               type="button"
-              onClick={() => setClosed((current) => ({ ...current, [section.id]: open }))}
+              onClick={() => setOpened((current) => ({ ...current, [section.id]: !open }))}
               onContextMenu={(event) => onContextGroup?.(section.id, event)}
               className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-[13px] text-ink"
             >

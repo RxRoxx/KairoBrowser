@@ -134,7 +134,7 @@ export function Shell() {
   const handleNewTab = useCallback(
     (url?: string) => {
       const tab = addTab(url);
-      void getApi().createTab(tab.id, tab.url);
+      if (!isShellUrl(tab.url)) void getApi().createTab(tab.id, tab.url);
       setAddressDraft(addressBarValue(tab.url));
       if (isHomeUrl(tab.url)) focusAddressBar();
     },
@@ -460,6 +460,7 @@ export function Shell() {
         height: 280,
         x: omnibox.x,
         y: omnibox.y,
+        keepFocus: true,
       });
       return;
     }

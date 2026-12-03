@@ -21,6 +21,9 @@ interface OverlayState {
   pending: ChromeOverlayPlace | null;
   pendingResize: ChromeOverlayPlace | null;
   releaseTimer: ReturnType<typeof setTimeout> | null;
+  keepFocus: boolean;
+  restoring: boolean;
+  restoreAgain: boolean;
 }
 
 const overlays = new Map<number, OverlayState>();
@@ -67,9 +70,50 @@ function showSized(state: OverlayState, width: number, height: number): void {
   state.view.webContents.setBackgroundThrottling(false);
   state.view.setVisible(true);
   raise(state);
+  if (state.keepFocus) restoreAddressCaret(state);
+}
+
+function restoreAddressCaret(state: OverlayState, attempt = 0): void {
+  if (!state.keepFocus || state.win.isDestroyed() || attempt > 2) return;
+  if (state.restoring) {
+    state.restoreAgain = true;
+    return;
+  }
+  state.restoring = true;
+  state.win.webContents.focus();
+  const done = () => {
+    state.restoring = false;
+    if (state.restoreAgain && state.keepFocus && attempt < 2) {
+      state.restoreAgain = false;
+      restoreAddressCaret(state, attempt + 1);
+    }
+  };
+  try {
+    void state.win.webContents
+      .executeJavaScript(
+        `(() => {
+          const field = document.getElementById('kairo-address');
+          if (!(field instanceof HTMLInputElement)) return;
+          field.dataset.keep = '1';
+          field.focus();
+          const end = field.value.length;
+          field.setSelectionRange(end, end);
+        })()`,
+        true,
+      )
+      .then(done, done);
+  } catch {
+    done();
+  }
+}
+
+function noteFocusHold(state: OverlayState, request: ChromeOverlayPlace): void {
+  if (request.kind === 'resize') return;
+  state.keepFocus = request.mode !== 'off' && request.keepFocus === true;
 }
 
 function applyPlace(state: OverlayState, request: ChromeOverlayPlace): void {
+  noteFocusHold(state, request);
   if (request.anchor === 'right' && typeof request.x === 'number') {
     state.anchorRight = request.x;
   } else if (request.kind !== 'resize') {
@@ -113,6 +157,7 @@ function applyPlace(state: OverlayState, request: ChromeOverlayPlace): void {
   state.mode = request.mode;
   if (request.mode === 'off') {
     state.pendingResize = null;
+    state.keepFocus = false;
     view.setVisible(false);
     view.webContents.setBackgroundThrottling(true);
     return;
@@ -188,6 +233,9 @@ function ensureChromeView(state: OverlayState): WebContentsView {
   });
   view.setBackgroundColor('#00000000');
   view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  view.webContents.on('focus', () => {
+    if (state.keepFocus) restoreAddressCaret(state);
+  });
   state.win.contentView.addChildView(view);
   view.setVisible(false);
   state.view = view;
@@ -221,6 +269,9 @@ export function attachChromeOverlay(win: BrowserWindow, incognito = false): void
     pending: null,
     pendingResize: null,
     releaseTimer: null,
+    keepFocus: false,
+    restoring: false,
+    restoreAgain: false,
   };
   overlays.set(win.id, state);
   win.on('resize', () => {
@@ -245,6 +296,7 @@ export function placeChromeOverlay(win: BrowserWindow, request: ChromeOverlayPla
   const state = overlays.get(win.id);
   if (!state || state.win.isDestroyed()) return;
   if (request.mode === 'off') {
+    state.keepFocus = false;
     if (state.view) applyPlace(state, request);
     else state.mode = 'off';
     scheduleChromeRelease(state);
@@ -254,6 +306,7 @@ export function placeChromeOverlay(win: BrowserWindow, request: ChromeOverlayPla
     clearTimeout(state.releaseTimer);
     state.releaseTimer = null;
   }
+  noteFocusHold(state, request);
   ensureChromeView(state);
   if (!state.ready) {
     state.pending = request;

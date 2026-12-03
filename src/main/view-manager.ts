@@ -162,6 +162,9 @@ export class ViewManager {
     view.webContents.setWindowOpenHandler((details) => this.openHandler(details));
 
     this.views.set(tabId, { id: tabId, view, favicon: null });
+    if (this.lastLayout && (this.lastLayout.primaryTabId === tabId || this.lastLayout.secondaryTabId === tabId)) {
+      this.applyLayout(this.lastLayout);
+    }
 
     if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('chrome-extension://')) {
       void this.loadGuest(view.webContents, url).catch(() => {
@@ -370,6 +373,7 @@ export class ViewManager {
     managed.view.webContents.focus();
   }
 
+  private lastLayout: SplitLayout | null = null;
   private chromeHold = false;
   private chromeEpoch = 0;
   private foregroundId: string | null = null;
@@ -481,6 +485,7 @@ export class ViewManager {
 
   applyLayout(layout: SplitLayout): void {
     if (!this.window) return;
+    this.lastLayout = layout;
     if (this.chromeHold) {
       for (const id of this.attachedIds) {
         this.views.get(id)?.view.setVisible(false);
@@ -640,7 +645,10 @@ export class ViewManager {
     if (!managed || !this.window || this.attachedIds.has(tabId)) return;
     this.window.contentView.addChildView(managed.view);
     this.attachedIds.add(tabId);
-    if (!managed.view.webContents.isDestroyed()) managed.view.webContents.setBackgroundThrottling(false);
+    if (!managed.view.webContents.isDestroyed()) {
+      managed.view.webContents.setBackgroundThrottling(false);
+      managed.view.webContents.invalidate();
+    }
   }
 
   private detach(tabId: string): void {

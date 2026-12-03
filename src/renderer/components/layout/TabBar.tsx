@@ -29,7 +29,7 @@ export function TabBar({ onNavigate, leading = 0 }: { onNavigate: (url: string) 
 
   const open = () => {
     const tab = addTab();
-    void getApi().createTab(tab.id, tab.url);
+    if (!isShellUrl(tab.url)) void getApi().createTab(tab.id, tab.url);
     setAddressDraft(addressBarValue(tab.url));
     focusAddressBar();
   };
