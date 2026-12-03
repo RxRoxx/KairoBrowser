@@ -43,14 +43,16 @@ process.title = 'KairoOS';
 
 app.commandLine.appendSwitch(
   'disable-features',
-  'SpareRendererForSitePerProcess,BackForwardCache',
+  'SpareRendererForSitePerProcess,BackForwardCache,WebContentsDiscard,CalculateNativeWinOcclusion,TranslateUI',
 );
-// Background tabs keep their page. Timers and rendering sleep, and the
-// site is still there when you come back.
 app.commandLine.appendSwitch(
   'enable-features',
   'IntensiveWakeUpThrottling,QuickIntensiveWakeUpThrottlingAfterLoading',
 );
+// Cap renderer heaps and process count — one site tab must not eat the machine.
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=384');
+app.commandLine.appendSwitch('renderer-process-limit', '6');
+app.commandLine.appendSwitch('disk-cache-size', '33554432');
 app.commandLine.appendSwitch('silent-debugger-extension-api');
 app.commandLine.appendSwitch('class', 'KairoOS');
 

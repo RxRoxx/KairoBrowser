@@ -22,12 +22,26 @@ interface ExtensionStore {
   items: SavedExtension[];
 }
 
-/** Installed once, on first launch. Removing one later does not bring it back. */
-const DEFAULT_EXTENSIONS = [
-  { id: 'cjpalhdlnbpafiamejdnhcphjbkeiagm', name: 'uBlock Origin' },
-  { id: 'bfnaelmomeimhlpmgjnjophhpkkoljpa', name: 'Phantom' },
-  { id: 'iledlaeogohbilgbfhmbgkgmpplbfboh', name: 'Jupiter Wallet' },
-];
+/**
+ * Seed nothing heavy at first launch. Ghostery handles ads in-process.
+ * Wallets / uBlock stay installable from the store and load on demand.
+ */
+const DEFAULT_EXTENSIONS: Array<{ id: string; name: string }> = [];
+
+/** Background extensions that stay unloaded until the user opens them. */
+const DEFER_BACKGROUND = new Set([
+  'cjpalhdlnbpafiamejdnhcphjbkeiagm', // uBlock Origin (Ghostery already blocks ads)
+  'bfnaelmomeimhlpmgjnjophhpkkoljpa', // Phantom
+  'iledlaeogohbilgbfhmbgkgmpplbfboh', // Jupiter Wallet
+]);
+
+function shouldDeferBackground(item: SavedExtension, manifest: Record<string, unknown> | null): boolean {
+  if (item.storeId && DEFER_BACKGROUND.has(item.storeId)) return true;
+  if (DEFER_BACKGROUND.has(item.id)) return true;
+  const name = String(manifest?.name ?? '').toLowerCase();
+  if (name.includes('phantom') || name.includes('jupiter') || name.includes('ublock')) return true;
+  return false;
+}
 
 const MAX_BYTES = 80 * 1024 * 1024;
 
@@ -395,6 +409,9 @@ export async function restoreExtensions(): Promise<void> {
       installExtensionShim(item.path);
       const manifest = readManifest(item.path);
       if (!runsInBackground(manifest ?? undefined)) continue;
+      // Wallets / duplicate adblock stay cold until opened — each background
+      // page is another Chromium process and dominated idle RAM.
+      if (shouldDeferBackground(item, manifest)) continue;
       const ext = await session.defaultSession.extensions.loadExtension(item.path, {
         allowFileAccess: false,
       });
@@ -405,6 +422,16 @@ export async function restoreExtensions(): Promise<void> {
     }
   }
   writeRegistry(items);
+  // Drop deferred backgrounds that were left loaded from a previous run.
+  for (const item of items) {
+    const manifest = readManifest(item.path);
+    if (!shouldDeferBackground(item, manifest)) continue;
+    try {
+      session.defaultSession.extensions.removeExtension(item.id);
+    } catch {
+      // Not loaded.
+    }
+  }
   publishExtensionHostNow();
 }
 

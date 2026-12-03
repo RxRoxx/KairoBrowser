@@ -129,7 +129,7 @@ export function CommandPalette({ onNavigate, onNewTab, onToggleSplit }: Props) {
         hint: 'Bookmark',
         icon: Star,
         run: () => {
-          onNavigate(fav.url);
+          onNewTab(fav.url);
           setOpen(false);
         },
       });

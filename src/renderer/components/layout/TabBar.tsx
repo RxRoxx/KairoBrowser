@@ -5,7 +5,15 @@ import { focusAddressBar } from '../../services/focus-address';
 import { getApi } from '../../services/ipc';
 import { useBrowserStore } from '../../stores/browser-store';
 
-export function TabBar({ onNavigate, leading = 0 }: { onNavigate: (url: string) => void; leading?: number }) {
+export function TabBar({
+  onNavigate,
+  onOpenBookmark,
+  leading = 0,
+}: {
+  onNavigate: (url: string) => void;
+  onOpenBookmark?: (url: string) => void;
+  leading?: number;
+}) {
   const shown = useBrowserStore((s) => s.tabBar);
   const clean = useBrowserStore((s) => s.sidebarStyle === 'clean');
   const favorites = useBrowserStore((s) => s.favorites);
@@ -51,7 +59,11 @@ export function TabBar({ onNavigate, leading = 0 }: { onNavigate: (url: string) 
       {bookmarks.length > 0 && (
         <div className="flex shrink-0 items-center">
           {bookmarks.map((fav) => (
-            <BookmarkMark key={fav.id} favorite={fav} onOpen={() => onNavigate(fav.url)} />
+            <BookmarkMark
+              key={fav.id}
+              favorite={fav}
+              onOpen={() => (onOpenBookmark ?? onNavigate)(fav.url)}
+            />
           ))}
           <span className="mx-1 h-4 w-px shrink-0 bg-line" />
         </div>

@@ -143,6 +143,15 @@ function initialWorkspaces(): Record<WorkspaceId, WorkspaceState> {
   };
 }
 
+function hasRestorableTabs(workspaces: Record<WorkspaceId, WorkspaceState>): boolean {
+  for (const workspace of Object.values(workspaces)) {
+    for (const tab of workspace.tabs) {
+      if (!isShellUrl(tab.url)) return true;
+    }
+  }
+  return false;
+}
+
 export interface PageHoldShot {
   side: 'full' | 'left' | 'right';
   url: string;
@@ -199,6 +208,8 @@ export interface BrowserStore {
   sitePerms: Record<string, SitePermission>;
   /** Wallet fills the sidebar only. The open page stays where it is. */
   sidebarWallet: boolean;
+  /** Tabs from the last run, waiting for Yes / No on launch. */
+  sessionRestore: SessionSnapshot | null;
 
   setHydrated: (v: boolean) => void;
   setActiveWorkspace: (id: WorkspaceId) => void;
@@ -247,6 +258,7 @@ export interface BrowserStore {
   toggleOriginMuted: (origin: string) => void;
   assignNewGroup: (tabId: string) => void;
   closeTabRange: (tabId: string, mode: 'other' | 'above' | 'below') => void;
+  hibernateTab: (tabId: string) => void;
   hibernateOthers: (tabId: string) => void;
   splitBeside: (tabId: string) => void;
 
@@ -262,6 +274,8 @@ export interface BrowserStore {
   removeWatchlist: (id: string) => void;
 
   applySession: (snapshot: SessionSnapshot) => void;
+  acceptSessionRestore: () => void;
+  declineSessionRestore: () => void;
   toSession: () => SessionSnapshot;
 }
 
@@ -342,6 +356,7 @@ export const useBrowserStore = create<BrowserStore>()(
       domainCheck: null,
       sitePerms: {},
       sidebarWallet: false,
+      sessionRestore: null,
 
       setHydrated: (v) => set({ hydrated: v }),
       setActiveWorkspace: (id) => {
@@ -902,6 +917,51 @@ export const useBrowserStore = create<BrowserStore>()(
         }));
       },
 
+      hibernateTab: (tabId) => {
+        const wsId = get().activeWorkspaceId;
+        const ws = get().workspaces[wsId];
+        const target = ws.tabs.find((item) => item.id === tabId);
+        if (!target || target.hibernated || isShellUrl(target.url)) return;
+        let tabs = ws.tabs.map((item) =>
+          item.id === tabId ? { ...item, hibernated: true, isLoading: false } : item,
+        );
+        let activeTabId = ws.activeTabId;
+        let secondaryTabId = ws.secondaryTabId;
+        let splitEnabled = ws.splitEnabled;
+        if (secondaryTabId === tabId) {
+          secondaryTabId = null;
+          splitEnabled = false;
+        }
+        if (activeTabId === tabId) {
+          let next = tabs.find((item) => item.id !== tabId && !item.hibernated) ?? null;
+          if (!next) {
+            const home = createTab(NEW_TAB_URL, 'Home');
+            tabs = [...tabs, home];
+            next = home;
+          }
+          activeTabId = next.id;
+          if (next.hibernated) {
+            const idx = tabs.findIndex((item) => item.id === next.id);
+            if (idx >= 0) tabs[idx] = { ...tabs[idx], hibernated: false };
+          }
+        }
+        const active = tabs.find((item) => item.id === activeTabId);
+        set({
+          workspaces: {
+            ...get().workspaces,
+            [wsId]: {
+              ...ws,
+              tabs,
+              activeTabId,
+              secondaryTabId,
+              splitEnabled,
+            },
+          },
+          addressDraft: addressBarValue(active?.url ?? ''),
+          showContractActions: false,
+        });
+      },
+
       hibernateOthers: (tabId) => {
         const wsId = get().activeWorkspaceId;
         const tab = get().workspaces[wsId].tabs.find((item) => item.id === tabId);
@@ -1064,6 +1124,39 @@ export const useBrowserStore = create<BrowserStore>()(
         });
       },
 
+      acceptSessionRestore: () => {
+        const pending = get().sessionRestore;
+        if (!pending) return;
+        const workspaces = { ...pending.workspaces } as Record<WorkspaceId, WorkspaceState>;
+        for (const id of Object.keys(workspaces) as WorkspaceId[]) {
+          const workspace = workspaces[id];
+          workspaces[id] = {
+            ...workspace,
+            tabs: workspace.tabs.map((tab) => {
+              const awake =
+                tab.id === workspace.activeTabId ||
+                (workspace.splitEnabled && tab.id === workspace.secondaryTabId);
+              return awake && tab.hibernated ? { ...tab, hibernated: false } : tab;
+            }),
+          };
+        }
+        const active = workspaces[pending.activeWorkspaceId];
+        const tab = active?.tabs.find((item) => item.id === active.activeTabId);
+        set({
+          sessionRestore: null,
+          workspaces,
+          activeWorkspaceId: pending.activeWorkspaceId,
+          compactMode: pending.compactMode,
+          addressDraft: addressBarValue(tab?.url ?? ''),
+          omnibox: null,
+          sidebarWallet: false,
+        });
+      },
+
+      declineSessionRestore: () => {
+        set({ sessionRestore: null });
+      },
+
       toSession: () => {
         const s = get();
         return {
@@ -1196,14 +1289,25 @@ export const useBrowserStore = create<BrowserStore>()(
             return;
           }
         }
-        const ws = state.workspaces[state.activeWorkspaceId];
-        const home = ws.tabs.find((t) => isHomeUrl(t.url));
-        if (home) {
-          if (ws.activeTabId !== home.id) state.setActiveTab(home.id);
-          else state.setAddressDraft('');
-        } else {
-          state.addTab(HOME_URL);
-        }
+        const previousWorkspaces = state.workspaces;
+        const previousActive = state.activeWorkspaceId;
+        const restorable = !freshWindow && hasRestorableTabs(previousWorkspaces);
+        state.workspaces = initialWorkspaces();
+        state.activeWorkspaceId = 'solana';
+        state.addressDraft = '';
+        state.sidebarWallet = false;
+        state.sessionRestore = restorable
+          ? {
+              version: 1,
+              workspaces: previousWorkspaces,
+              activeWorkspaceId: previousActive,
+              compactMode: state.compactMode,
+              favorites: state.favorites,
+              history: state.history,
+              watchlist: state.watchlist,
+              savedAt: Date.now(),
+            }
+          : null;
         const openUrl = windowParams.get('open');
         if (openUrl && /^https?:\/\//i.test(openUrl)) state.addTab(openUrl);
         const seenSeed = state.bookmarkSeedVersion || (state.bookmarksSeeded ? 1 : 0);

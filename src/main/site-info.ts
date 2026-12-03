@@ -92,7 +92,13 @@ function readCertificate(host: string): Promise<{ issuer: string; subject: strin
     const finish = (value: { issuer: string; subject: string; validTo: string } | null) => {
       if (done) return;
       done = true;
-      if (value) certificates.set(host, { ...value, at: Date.now() });
+      if (value) {
+        certificates.set(host, { ...value, at: Date.now() });
+        if (certificates.size > 80) {
+          const first = certificates.keys().next().value;
+          if (typeof first === 'string') certificates.delete(first);
+        }
+      }
       resolve(value);
     };
     const socket = tls.connect({ host, port: 443, servername: host, timeout: 4000 }, () => {

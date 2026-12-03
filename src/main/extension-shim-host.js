@@ -302,7 +302,7 @@
       };
     }
   } catch (error) {}
-  try { setInterval(refreshHost, 400); } catch (error) {}
+  try { setInterval(refreshHost, 5000); } catch (error) {}
   try { refreshHost(); } catch (error) {}
   if (!chromeApi.tabs) chromeApi.tabs = {};
   var legacyQuery = typeof chromeApi.tabs.query === 'function'

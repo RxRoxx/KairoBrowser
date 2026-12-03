@@ -86,6 +86,11 @@ export function TabContextMenu({ tabId, x, y, placed = false, onCommand, onClose
       disabled: !flags.canMuteSite,
     },
     'divider',
+    {
+      command: 'hibernate',
+      label: 'Hibernate',
+      disabled: !flags.canHibernateThis || Boolean(tab.hibernated),
+    },
     { command: 'hibernate-others', label: 'Hibernate other tabs', disabled: !flags.canHibernate },
     'divider',
     { command: 'close', label: 'Close', shortcut: `${shortcutMod}W` },

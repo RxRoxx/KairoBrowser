@@ -1,7 +1,7 @@
 import { isHomeUrl } from '../../../shared/types';
 import { useBrowserStore } from '../../stores/browser-store';
 
-export function BookmarksBar({ onNavigate }: { onNavigate: (url: string) => void }) {
+export function BookmarksBar({ onOpen }: { onOpen: (url: string) => void }) {
   const shown = useBrowserStore((s) => s.bookmarksBar);
   const favorites = useBrowserStore((s) => s.favorites);
   if (!shown) return null;
@@ -16,7 +16,7 @@ export function BookmarksBar({ onNavigate }: { onNavigate: (url: string) => void
           key={fav.id}
           type="button"
           title={fav.url}
-          onClick={() => onNavigate(fav.url)}
+          onClick={() => onOpen(fav.url)}
           className="max-w-[160px] truncate rounded-md px-2 py-1 text-[12px] text-ink-soft hover:bg-surface-3 hover:text-ink"
         >
           {fav.title || fav.url}

@@ -25,6 +25,7 @@ import { AdblockPopup } from '../menu/AdblockPopup';
 import { ExtensionsPopup } from '../menu/ExtensionsPopup';
 import { MenuPanels } from '../menu/MenuPanels';
 import { PageContextMenu } from '../menu/PageContextMenu';
+import { SessionRestorePrompt } from '../menu/SessionRestorePrompt';
 import { TabContextMenu } from '../menu/TabContextMenu';
 import { isIncognitoWindow } from '../../incognito';
 import { ContentArea } from './ContentArea';
@@ -312,7 +313,7 @@ export function Shell() {
         return;
       }
       if (action.type === 'new-tab') handleNewTab();
-      if (action.type === 'open-url') navigateActive(action.url);
+      if (action.type === 'open-url') handleNewTab(action.url);
       if (action.type === 'delete-favorite') useBrowserStore.getState().removeFavorite(action.id);
       if (action.type === 'delete-group') useBrowserStore.getState().removeBookmarkGroup(action.id);
       if (action.type === 'rename-group') useBrowserStore.getState().renameBookmarkGroup(action.id, action.name);
@@ -605,7 +606,7 @@ export function Shell() {
             void getApi().focusTab(id);
           }}
           onCloseTab={(id) => handleCloseTab(id)}
-          onOpenBookmark={navigateActive}
+          onOpenBookmark={(url) => handleNewTab(url)}
         />
       )}
 
@@ -629,7 +630,7 @@ export function Shell() {
           }}
           favorites={favorites}
           bookmarkGroups={bookmarkGroups}
-          onOpenBookmark={navigateActive}
+          onOpenBookmark={(url) => handleNewTab(url)}
           onDeleteFavorite={(id) => useBrowserStore.getState().removeFavorite(id)}
           onDeleteGroup={(id) => useBrowserStore.getState().removeBookmarkGroup(id)}
           onRenameGroup={(id, name) => useBrowserStore.getState().renameBookmarkGroup(id, name)}
@@ -728,12 +729,18 @@ export function Shell() {
           }}
           onToggleSplit={toggleSplit}
         />
-        <TabBar onNavigate={navigateActive} leading={sidebarExpanded ? SIDEBAR_WIDTH : 0} />
-        <BookmarksBar onNavigate={navigateActive} />
+        <TabBar onNavigate={navigateActive} onOpenBookmark={(url) => handleNewTab(url)} leading={sidebarExpanded ? SIDEBAR_WIDTH : 0} />
+        <BookmarksBar onOpen={(url) => handleNewTab(url)} />
         <FindBar />
         <ContentArea onNavigate={navigateActive} />
       </div>
-      {!electron && <MenuPanels onNavigate={navigateActive} />}
+      {!electron && (
+        <MenuPanels
+          onNavigate={navigateActive}
+          onOpenBookmark={(url) => handleNewTab(url)}
+        />
+      )}
+      <SessionRestorePrompt />
     </div>
   );
 }

@@ -164,7 +164,12 @@ export function AppMenu({
           />
           <Divider />
           {favorites.slice(0, 6).map((fav) => (
-            <Row key={fav.id} icon={Star} label={fav.title || fav.url} onClick={() => run(() => onNavigate(fav.url))} />
+            <Row
+              key={fav.id}
+              icon={Star}
+              label={fav.title || fav.url}
+              onClick={() => run(() => onNewTab(fav.url))}
+            />
           ))}
           <Row icon={Star} label="Show all bookmarks" shortcut={`${mod}+Shift+O`} onClick={() => openPanel('bookmarks')} />
         </Flyout>

@@ -101,6 +101,7 @@ const stub: KairoBrowserApi = {
   onSidebarState: () => () => undefined,
   onSidebarEdge: () => () => undefined,
   onTabUpdated: () => () => undefined,
+  onTabDiscarded: () => () => undefined,
   onDownloadUpdated: () => () => undefined,
   onNewWindowRequest: () => () => undefined,
   onPageMenu: () => () => undefined,

@@ -73,7 +73,13 @@ function noteBlock(pageUrl = '', video = false): void {
   blocked += 1;
   if (video) skipped += 1;
   const host = hostOf(pageUrl);
-  if (host) pageBlocks.set(host, (pageBlocks.get(host) ?? 0) + 1);
+  if (host) {
+    pageBlocks.set(host, (pageBlocks.get(host) ?? 0) + 1);
+    if (pageBlocks.size > 200) {
+      const first = pageBlocks.keys().next().value;
+      if (typeof first === 'string') pageBlocks.delete(first);
+    }
+  }
   dirty = true;
   if (blocked % 25 === 0) writeState();
 }

@@ -56,6 +56,7 @@ export const IpcChannels = {
 
   // Main → Renderer
   TAB_UPDATED: 'kairobrowser:tab-updated',
+  TAB_DISCARDED: 'kairobrowser:tab-discarded',
   TAB_CRASHED: 'kairobrowser:tab-crashed',
   DOWNLOAD_UPDATED: 'kairobrowser:download-updated',
   NEW_WINDOW_REQUEST: 'kairobrowser:new-window-request',

@@ -176,6 +176,7 @@ export type TabMenuCommand =
   | 'pin'
   | 'mute-tab'
   | 'mute-site'
+  | 'hibernate'
   | 'hibernate-others'
   | 'close'
   | 'close-others'

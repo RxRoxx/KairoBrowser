@@ -187,11 +187,16 @@ export function useViewSync(bounds: ContentBounds) {
     const unsubClose = api.onExtensionCloseTab((tabId) => {
       closeTab(tabId);
     });
+    const unsubDiscard = api.onTabDiscarded((tabId) => {
+      knownTabs.current.delete(tabId);
+      updateTab(tabId, { hibernated: true, isLoading: false });
+    });
 
     return () => {
       unsubTab();
       unsubNew();
       unsubClose();
+      unsubDiscard();
     };
   }, [
     addHistory,

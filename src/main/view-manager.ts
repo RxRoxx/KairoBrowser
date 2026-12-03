@@ -33,6 +33,7 @@ import {
 type TabUpdateListener = (event: TabNavigationEvent) => void;
 type NewWindowListener = (url: string) => void;
 type EdgeListener = (phase: 'enter' | 'away') => void;
+type DiscardListener = (tabId: string) => void;
 
 const EDGE_PROBE = `(() => {
   if (window.__kairoBrowserEdge) return;
@@ -180,6 +181,18 @@ function runPageMenu(wc: WebContents, command: PageMenuCommand, openLink: (url: 
 const googlePresented = new WeakSet<WebContents>();
 const handedOff = new WeakMap<WebContents, string>();
 
+/**
+ * Electron cannot freeze RAM the way Helium/Chromium does — each WebContentsView
+ * keeps a full renderer. Cap live views hard and discard the rest (Helium Memory
+ * Saver / Hibernate), so background tabs do not OOM the machine.
+ */
+const MAX_LIVE_VIEWS = 1;
+
+function nudgePage(wc: WebContents): void {
+  if (wc.isDestroyed()) return;
+  wc.invalidate();
+}
+
 export class ViewManager {
   private views = new Map<string, ManagedView>();
   private window: BrowserWindow | null = null;
@@ -187,9 +200,11 @@ export class ViewManager {
   private onNewWindow: NewWindowListener | null = null;
   private onEdge: EdgeListener | null = null;
   private onDismiss: (() => void) | null = null;
+  private onDiscard: DiscardListener | null = null;
   private attachedIds = new Set<string>();
   private parkedIds = new Set<string>();
   private playingIds = new Set<string>();
+  private mru: string[] = [];
   private pageLoading = new Map<string, boolean>();
   constructor(private ses: Session = session.defaultSession) {
     ipcMain.on(IpcChannels.GUEST_MEDIA, (event, live: unknown) => {
@@ -198,10 +213,10 @@ export class ViewManager {
       if (live === true) {
         this.playingIds.add(tabId);
         if (!event.sender.isDestroyed()) event.sender.setBackgroundThrottling(false);
-        if (!this.attachedIds.has(tabId)) this.park(tabId);
+        if (!this.attachedIds.has(tabId)) this.park(tabId, { keepAudio: true });
       } else {
         this.playingIds.delete(tabId);
-        if (this.parkedIds.has(tabId)) this.detach(tabId);
+        if (this.parkedIds.has(tabId)) this.park(tabId);
       }
       this.emitUpdate(tabId);
     });
@@ -232,6 +247,10 @@ export class ViewManager {
 
   setDismissListener(listener: () => void): void {
     this.onDismiss = listener;
+  }
+
+  setDiscardListener(listener: DiscardListener): void {
+    this.onDiscard = listener;
   }
 
   createTab(tabId: string, url: string): void {
@@ -416,7 +435,17 @@ export class ViewManager {
     if (!managed) return;
 
     this.playingIds.delete(tabId);
-    this.detach(tabId);
+    this.attachedIds.delete(tabId);
+    this.parkedIds.delete(tabId);
+    this.mru = this.mru.filter((id) => id !== tabId);
+    const win = this.window;
+    if (win && !win.isDestroyed()) {
+      try {
+        win.contentView.removeChildView(managed.view);
+      } catch {
+        // Already gone while the window is closing.
+      }
+    }
     this.views.delete(tabId);
     try {
       const wc = managed.view.webContents;
@@ -744,23 +773,37 @@ export class ViewManager {
   private attach(tabId: string): void {
     const managed = this.views.get(tabId);
     if (!managed || !this.window) return;
+    this.touchMru(tabId);
     if (this.parkedIds.has(tabId)) {
       this.parkedIds.delete(tabId);
       this.attachedIds.add(tabId);
-      if (!managed.view.webContents.isDestroyed()) managed.view.webContents.setBackgroundThrottling(false);
+      if (!managed.view.webContents.isDestroyed()) {
+        managed.view.webContents.setBackgroundThrottling(false);
+        managed.view.setVisible(true);
+        nudgePage(managed.view.webContents);
+      }
+      this.enforceLiveCap();
       return;
     }
-    if (this.attachedIds.has(tabId)) return;
+    if (this.attachedIds.has(tabId)) {
+      this.enforceLiveCap();
+      return;
+    }
     this.window.contentView.addChildView(managed.view);
     this.attachedIds.add(tabId);
     if (!managed.view.webContents.isDestroyed()) {
       managed.view.webContents.setBackgroundThrottling(false);
-      managed.view.webContents.invalidate();
+      managed.view.setVisible(true);
+      nudgePage(managed.view.webContents);
     }
+    this.enforceLiveCap();
   }
 
-  /** Keep a background tab with media in the window, hidden, so playback is not frozen. */
-  private park(tabId: string): void {
+  /**
+   * Keep a short warm cache for recent tabs. Anything beyond MAX_LIVE_VIEWS is
+   * discarded (Helium Memory Saver) — CDP freeze does not free Electron RAM.
+   */
+  private park(tabId: string, options?: { keepAudio?: boolean }): void {
     const managed = this.views.get(tabId);
     const win = this.window;
     if (!managed || !win || win.isDestroyed()) return;
@@ -773,30 +816,41 @@ export class ViewManager {
     }
     this.attachedIds.delete(tabId);
     this.parkedIds.add(tabId);
-    if (!managed.view.webContents.isDestroyed()) managed.view.webContents.setBackgroundThrottling(false);
+    if (!managed.view.webContents.isDestroyed()) {
+      managed.view.webContents.setBackgroundThrottling(!options?.keepAudio);
+    }
     managed.view.setVisible(false);
+    managed.view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+    this.enforceLiveCap();
   }
 
   private detach(tabId: string): void {
-    const attached = this.attachedIds.has(tabId);
-    const parked = this.parkedIds.has(tabId);
-    if (!attached && !parked) return;
-    if (attached && this.playingIds.has(tabId)) {
-      this.park(tabId);
-      return;
+    if (!this.attachedIds.has(tabId) && !this.parkedIds.has(tabId)) return;
+    this.park(tabId, { keepAudio: this.playingIds.has(tabId) });
+  }
+
+  private touchMru(tabId: string): void {
+    this.mru = [tabId, ...this.mru.filter((id) => id !== tabId)].slice(0, 64);
+  }
+
+  private enforceLiveCap(): void {
+    const keep = new Set<string>([...this.attachedIds, ...this.playingIds]);
+    for (const id of this.mru) {
+      if (keep.size >= MAX_LIVE_VIEWS) break;
+      if (this.views.has(id)) keep.add(id);
     }
-    this.attachedIds.delete(tabId);
-    this.parkedIds.delete(tabId);
-    const managed = this.views.get(tabId);
-    const win = this.window;
-    if (!managed || !win || win.isDestroyed()) return;
-    if (!managed.view.webContents.isDestroyed()) managed.view.webContents.setBackgroundThrottling(true);
-    try {
-      win.contentView.removeChildView(managed.view);
-    } catch {
-      // The view is already destroyed while the window is closing.
+    for (const id of [...this.views.keys()]) {
+      if (keep.has(id)) continue;
+      if (this.attachedIds.has(id) || this.playingIds.has(id)) continue;
+      this.discardTab(id);
     }
-    if (!win.webContents.isDestroyed()) win.webContents.invalidate();
+  }
+
+  /** Helium Hibernate / Memory Saver: unload the renderer; reload on next open. */
+  private discardTab(tabId: string): void {
+    if (!this.views.has(tabId)) return;
+    this.destroyTab(tabId);
+    this.onDiscard?.(tabId);
   }
 
   private setBounds(tabId: string, bounds: ContentBounds): void {

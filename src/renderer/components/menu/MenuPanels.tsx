@@ -8,9 +8,11 @@ import { useBrowserStore } from '../../stores/browser-store';
 
 export function MenuPanels({
   onNavigate,
+  onOpenBookmark,
   embedded = false,
 }: {
   onNavigate: (url: string) => void;
+  onOpenBookmark?: (url: string) => void;
   embedded?: boolean;
 }) {
   const panel = useBrowserStore((s) => s.browserPanel);
@@ -26,6 +28,10 @@ export function MenuPanels({
   const close = () => setPanel(null);
   const open = (url: string) => {
     onNavigate(url);
+    close();
+  };
+  const openBookmark = (url: string) => {
+    (onOpenBookmark ?? onNavigate)(url);
     close();
   };
 
@@ -69,7 +75,7 @@ export function MenuPanels({
                   id: fav.id,
                   title: fav.title || fav.url,
                   detail: fav.url,
-                  onOpen: () => open(fav.url),
+                  onOpen: () => openBookmark(fav.url),
                   onRemove: () => removeFavorite(fav.id),
                 }))}
             />

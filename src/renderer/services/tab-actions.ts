@@ -28,6 +28,7 @@ export function tabMenuState(tabs: TabState[], tab: TabState, mutedOrigins: stri
     canCloseAbove: tabs.slice(0, Math.max(0, index)).some((item) => !item.pinned),
     canCloseBelow: tabs.slice(index + 1).some((item) => !item.pinned),
     canHibernate: tabs.some((item) => item.id !== tab.id),
+    canHibernateThis: !tab.hibernated && !isHomeUrl(tab.url),
     pinned: Boolean(tab.pinned),
     tabMuted: tabIsMuted(tab, mutedOrigins),
     siteMuted: (() => {
@@ -76,6 +77,10 @@ export async function runTabCommand(tabId: string, command: TabMenuCommand): Pro
   if (command === 'mute-site') {
     const origin = siteOrigin(tab.url);
     if (origin) store.toggleOriginMuted(origin);
+    return;
+  }
+  if (command === 'hibernate') {
+    store.hibernateTab(tabId);
     return;
   }
   if (command === 'hibernate-others') {

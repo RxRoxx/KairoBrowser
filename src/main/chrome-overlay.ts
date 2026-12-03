@@ -212,9 +212,12 @@ function releaseChromeView(state: OverlayState): void {
 
 function scheduleChromeRelease(state: OverlayState): void {
   if (state.releaseTimer) clearTimeout(state.releaseTimer);
-  state.releaseTimer = null;
-  const view = state.view;
-  if (view && !view.webContents.isDestroyed()) view.webContents.setBackgroundThrottling(true);
+  // Destroy the idle overlay renderer — keeping it warm costs a full Chromium process.
+  state.releaseTimer = setTimeout(() => {
+    state.releaseTimer = null;
+    if (state.mode !== 'off') return;
+    releaseChromeView(state);
+  }, 2_000);
 }
 
 function ensureChromeView(state: OverlayState): WebContentsView {
@@ -273,9 +276,8 @@ export function attachChromeOverlay(win: BrowserWindow, incognito = false): void
     restoreAgain: false,
   };
   overlays.set(win.id, state);
-  ensureChromeView(state);
   win.on('resize', () => {
-    if (state.mode === 'off') return;
+    if (state.mode === 'off' || !state.view) return;
     layout(state);
     raise(state);
   });

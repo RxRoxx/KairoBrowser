@@ -97,9 +97,12 @@ function releaseSidebarView(state: OverlayState): void {
 
 function scheduleSidebarRelease(state: OverlayState): void {
   if (state.releaseTimer) clearTimeout(state.releaseTimer);
-  state.releaseTimer = null;
-  const view = state.view;
-  if (view && !view.webContents.isDestroyed()) view.webContents.setBackgroundThrottling(true);
+  // Destroy after hide — a parked sidebar overlay is a full React renderer.
+  state.releaseTimer = setTimeout(() => {
+    state.releaseTimer = null;
+    if (state.shown) return;
+    releaseSidebarView(state);
+  }, 2_000);
 }
 
 function ensureSidebarView(state: OverlayState): WebContentsView {
@@ -159,7 +162,6 @@ export function attachSidebarOverlay(win: BrowserWindow): void {
     pointerHot: false,
   };
   overlays.set(win.id, state);
-  ensureSidebarView(state);
   win.on('resize', () => {
     if (!state.view?.getVisible()) return;
     place(state);
@@ -249,6 +251,6 @@ export function startSidebarEdgeWatch(
     const y = cursor.y - bounds.y;
     const outside = x < -8 || y < -8 || x > bounds.width + 8 || y > bounds.height + 8;
     if (outside && overlay.shown) applyHot(overlay, false);
-  }, 100);
+  }, 250);
   return () => clearInterval(timer);
 }

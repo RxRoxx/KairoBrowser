@@ -395,6 +395,11 @@ export function wireViewEvents(
     const win = getWindow();
     win?.webContents.send(IpcChannels.NEW_WINDOW_REQUEST, { url });
   });
+
+  views.setDiscardListener((tabId) => {
+    const win = getWindow();
+    win?.webContents.send(IpcChannels.TAB_DISCARDED, tabId);
+  });
 }
 
 const downloadSessions = new WeakSet<Session>();

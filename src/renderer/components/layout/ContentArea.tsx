@@ -1,5 +1,5 @@
 import { useMemo, type CSSProperties } from 'react';
-import { EXTENSIONS_URL, isHomeUrl, isShellUrl, isSiteSettingsUrl, paneBounds, type ContentBounds } from '../../../shared/types';
+import { EXTENSIONS_URL, isShellUrl, isSiteSettingsUrl, paneBounds, type ContentBounds } from '../../../shared/types';
 import { useContentBounds } from '../../hooks/useContentBounds';
 import { useViewSync } from '../../hooks/useViewSync';
 import { isElectron } from '../../services/ipc';
@@ -146,16 +146,11 @@ export function ContentArea({
           />
         );
       })}
-      <div
-        className={split ? 'hidden' : 'absolute z-10'}
-        style={{ left: 0, top: 0, ...zoomFill(pageZoom, host.width || bounds.width, host.height || bounds.height) }}
-      >
-        <HomePage onNavigate={onNavigate} showArtwork />
-      </div>
+      {/* Only mount Home when a shell pane needs it — keep artwork out of site tabs. */}
       {shellPanes.map((side) => {
         const rect = paneBounds(host, side, ws.splitRatio);
         const url = side === 'right' ? secondary?.url : primary?.url;
-        if (!url || (side === 'full' && isHomeUrl(url))) return null;
+        if (!url) return null;
         return (
           <div
             key={side}
@@ -166,7 +161,7 @@ export function ContentArea({
               ...zoomFill(pageZoom, rect.width, rect.height),
             }}
           >
-            <ShellPage url={url || ''} onNavigate={onNavigate} />
+            <ShellPage url={url} onNavigate={onNavigate} />
           </div>
         );
       })}

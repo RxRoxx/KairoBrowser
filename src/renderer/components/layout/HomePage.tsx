@@ -6,6 +6,7 @@ import {
   HOME_BACKGROUNDS,
   clearHomeBackground,
   loadHomeBackground,
+  loadPresetBackground,
   readHomePrefs,
   saveHomeBackground,
   writeHomePrefs,
@@ -35,9 +36,7 @@ export const HomePage = memo(function HomePage({
   const shownUrl = useRef<string | null>(null);
   const userChanged = useRef(false);
   const initialPrefs = readHomePrefs();
-  const [bg, setBg] = useState<string | null>(
-    HOME_BACKGROUNDS.find((item) => item.id === initialPrefs.preset)?.src ?? null,
-  );
+  const [bg, setBg] = useState<string | null>(null);
   const [preset, setPreset] = useState<HomeBackgroundId | null>(initialPrefs.preset);
   const [showBrand, setShowBrand] = useState(initialPrefs.showBrand);
   const [open, setOpen] = useState(false);
@@ -60,35 +59,32 @@ export const HomePage = memo(function HomePage({
 
   const showBackground = (url: string | null) => {
     userChanged.current = true;
-    const previous = shownUrl.current;
-    if (previous && previous.startsWith('blob:') && previous !== url) {
-      URL.revokeObjectURL(previous);
-    }
+    // Blob lifetime is owned by home-background (customCache), not here.
     shownUrl.current = url;
     setBg(url);
   };
 
   useEffect(() => {
+    if (!showArtwork) return;
     const saved = readHomePrefs();
+    let cancelled = false;
     if (saved.preset) {
-      const src = HOME_BACKGROUNDS.find((item) => item.id === saved.preset)?.src ?? null;
+      const src = loadPresetBackground(saved.preset);
       shownUrl.current = src;
       setBg(src);
       return;
     }
-    let cancelled = false;
+    // Custom photos: cache makes later home tabs instant; first open may
+    // recompress a huge legacy file once, then stay fast.
     void loadHomeBackground().then((url) => {
-      if (cancelled || userChanged.current) {
-        if (url?.startsWith('blob:')) URL.revokeObjectURL(url);
-        return;
-      }
+      if (cancelled || userChanged.current) return;
       shownUrl.current = url;
       setBg(url);
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [showArtwork]);
 
   useEffect(() => {
     let cancelled = false;
@@ -127,14 +123,15 @@ export const HomePage = memo(function HomePage({
     writeHomePrefs({ preset: null, showBrand });
     void saveHomeBackground(file)
       .then((url) => showBackground(url))
-      .catch(() => showBackground(URL.createObjectURL(file)));
+      .catch(() => {
+        // Keep previous background if compress/store fails.
+      });
   };
 
   const choosePreset = (id: HomeBackgroundId) => {
-    const src = HOME_BACKGROUNDS.find((item) => item.id === id)?.src ?? null;
     setPreset(id);
     writeHomePrefs({ preset: id, showBrand });
-    showBackground(src);
+    showBackground(loadPresetBackground(id));
   };
 
   const toggleBrand = () => {
@@ -169,6 +166,7 @@ export const HomePage = memo(function HomePage({
           src={bg}
           alt=""
           draggable={false}
+          decoding="async"
           className="absolute inset-0 h-full w-full object-cover object-center"
         />
       )}
@@ -464,7 +462,13 @@ export const HomePage = memo(function HomePage({
                     selected ? 'ring-2 ring-white' : 'ring-1 ring-white/15'
                   }`}
                 >
-                  <img src={item.src} alt="" className="h-full w-full object-cover object-center" />
+                  <img
+                    src={item.thumb}
+                    alt=""
+                    decoding="async"
+                    loading="lazy"
+                    className="h-full w-full object-cover object-center"
+                  />
                   {selected && (
                     <span className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-black/70 text-white">
                       <Check size={11} strokeWidth={2.5} />
@@ -521,23 +525,23 @@ export const HomePage = memo(function HomePage({
 });
 
 function HomeSearch({ onNavigate }: { onNavigate?: (url: string) => void }) {
-  const [query, setQuery] = useState('');
+  const fieldRef = useRef<HTMLInputElement>(null);
   return (
     <form
       className="mt-3 w-full"
       onSubmit={(event) => {
         event.preventDefault();
-        const trimmed = query.trim();
+        const trimmed = fieldRef.current?.value.trim() ?? '';
         if (!trimmed || !onNavigate) return;
         onNavigate(parseAddressBarInput(trimmed).url);
-        setQuery('');
+        if (fieldRef.current) fieldRef.current.value = '';
       }}
     >
       <label className="flex h-12 items-center gap-3 rounded-full bg-white/95 px-4 shadow-[0_10px_32px_rgba(0,0,0,0.28)]">
         <Search size={16} className="shrink-0 text-neutral-500" strokeWidth={1.75} />
         <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          ref={fieldRef}
+          defaultValue=""
           placeholder="Search"
           spellCheck={false}
           autoComplete="off"

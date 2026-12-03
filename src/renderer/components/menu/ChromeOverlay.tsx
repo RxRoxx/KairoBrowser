@@ -493,6 +493,7 @@ export function ChromeOverlay() {
       <MenuPanels
         embedded
         onNavigate={onNavigate}
+        onOpenBookmark={(url) => getApi().sendChromeAction({ type: 'new-tab', url })}
       />
     );
   }

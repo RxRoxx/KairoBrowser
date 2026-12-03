@@ -79,6 +79,7 @@ export interface KairoBrowserApi {
   onSidebarState: (cb: (snapshot: SidebarSnapshot) => void) => () => void;
   onSidebarEdge: (cb: (phase: SidebarEdgePhase) => void) => () => void;
   onTabUpdated: (cb: (event: TabNavigationEvent) => void) => () => void;
+  onTabDiscarded: (cb: (tabId: string) => void) => () => void;
   onDownloadUpdated: (cb: (event: DownloadEvent) => void) => () => void;
   onNewWindowRequest: (cb: (url: string) => void) => () => void;
   onPageMenu: (cb: (menu: PageMenuState) => void) => () => void;
@@ -189,6 +190,12 @@ const api: KairoBrowserApi = {
     const handler = (_: IpcRendererEvent, event: TabNavigationEvent) => cb(event);
     ipcRenderer.on(IpcChannels.TAB_UPDATED, handler);
     return () => ipcRenderer.removeListener(IpcChannels.TAB_UPDATED, handler);
+  },
+
+  onTabDiscarded: (cb) => {
+    const handler = (_: IpcRendererEvent, tabId: string) => cb(tabId);
+    ipcRenderer.on(IpcChannels.TAB_DISCARDED, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.TAB_DISCARDED, handler);
   },
 
   onDownloadUpdated: (cb) => {
