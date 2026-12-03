@@ -633,7 +633,7 @@ export function formatToken(amount: number, digits = 4): string {
 }
 
 export function explainWalletError(error: unknown): string {
-  const message = error instanceof Error ? error.message : 'Não foi possível concluir.';
+  const message = error instanceof Error ? error.message : 'Could not finish.';
   if (/insufficient/i.test(message)) return 'Not enough SOL to cover the transfer and the network fee.';
   if (/403|blocked|blockhash|network|fetch|failed to fetch/i.test(message)) {
     return 'The Solana network did not respond.';

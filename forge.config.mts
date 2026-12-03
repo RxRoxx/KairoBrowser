@@ -12,8 +12,13 @@ const config: ForgeConfig = {
     asar: true,
     name: 'KairoOS',
     executableName: 'KairoOS',
-    icon: './assets/icon.png',
-    extraResource: ['./assets/icon.png'],
+    icon: './assets/icon',
+    extraResource: [
+      './assets/icon.png',
+      './assets/kairo-adblock-preload.cjs',
+      './assets/kairo-youtube-skip.cjs',
+      './vendor/node_modules',
+    ],
   },
   rebuildConfig: {},
   makers: [

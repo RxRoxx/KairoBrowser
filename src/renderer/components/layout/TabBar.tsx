@@ -251,7 +251,7 @@ function TabChip({
       </div>
       <button
         type="button"
-        title="Fechar"
+        title="Close"
         draggable={false}
         onMouseDown={(event) => event.stopPropagation()}
         onClick={(event) => {

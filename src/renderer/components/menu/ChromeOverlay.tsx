@@ -10,8 +10,10 @@ import { SiteInfoMenu } from '../navigation/SiteInfoMenu';
 import { buildSuggestions } from '../navigation/suggestions';
 import { BookmarkMenu } from './BookmarkGroupPicker';
 import { AppMenu } from './AppMenu';
+import { AdblockPopup } from './AdblockPopup';
 import { ExtensionsPopup } from './ExtensionsPopup';
 import { MenuPanels } from './MenuPanels';
+import { PageContextMenu } from './PageContextMenu';
 import { TabContextMenu } from './TabContextMenu';
 
 /** Menu and dialogs painted above the page, so the page view never has to hide. */
@@ -19,7 +21,9 @@ export function ChromeOverlay() {
   const menuOpen = useBrowserStore((s) => s.commandPaletteOpen);
   const panel = useBrowserStore((s) => s.browserPanel);
   const tabMenu = useBrowserStore((s) => s.tabMenu);
+  const pageMenu = useBrowserStore((s) => s.pageMenu);
   const extensionsMenu = useBrowserStore((s) => s.extensionsMenu);
+  const adblockMenu = useBrowserStore((s) => s.adblockMenu);
   const bookmarkMenu = useBrowserStore((s) => s.bookmarkMenu);
   const omnibox = useBrowserStore((s) => s.omnibox);
   const quote = useBrowserStore((s) => s.quote);
@@ -59,7 +63,9 @@ export function ChromeOverlay() {
       if (event.key !== 'Escape') return;
       const state = useBrowserStore.getState();
       state.setTabMenu(null);
+      state.setPageMenu(null);
       state.setExtensionsMenu(null);
+      state.setAdblockMenu(null);
       state.setBookmarkMenu(null);
       state.setBrowserPanel(null);
       state.setCommandPaletteOpen(false);
@@ -74,7 +80,21 @@ export function ChromeOverlay() {
   }, []);
 
   useLayoutEffect(() => {
-    if (!menuOpen && !panel && !tabMenu && !extensionsMenu && !bookmarkMenu && !omnibox && !quote && !siteInfo && !domainCheck) return;
+    if (!menuOpen && !panel && !tabMenu && !pageMenu && !extensionsMenu && !adblockMenu && !bookmarkMenu && !omnibox && !quote && !siteInfo && !domainCheck) return;
+    if (pageMenu) {
+      const menu = document.querySelector('[data-page-menu]');
+      const height = menu instanceof HTMLElement ? Math.ceil(menu.offsetHeight) : 0;
+      const width = menu instanceof HTMLElement ? Math.ceil(menu.offsetWidth) : 0;
+      void getApi().placeChromeOverlay({
+        kind: 'resize',
+        mode: 'context',
+        width: width >= 160 ? width : 260,
+        height: height >= 40 ? height : 280,
+        x: pageMenu.x,
+        y: pageMenu.y,
+      });
+      return;
+    }
     if (tabMenu) {
       const menu = document.querySelector('[data-tab-menu]');
       const height = menu instanceof HTMLElement ? Math.ceil(menu.offsetHeight) : 0;
@@ -109,6 +129,40 @@ export function ChromeOverlay() {
       let raf = 0;
       const watch = () => {
         const menu = document.querySelector('[data-bookmark-menu]');
+        if (menu instanceof HTMLElement) {
+          observer.observe(menu);
+          place();
+          return;
+        }
+        frames += 1;
+        if (frames < 30) raf = requestAnimationFrame(watch);
+      };
+      raf = requestAnimationFrame(watch);
+      return () => {
+        observer.disconnect();
+        cancelAnimationFrame(raf);
+      };
+    }
+    if (adblockMenu) {
+      const place = () => {
+        const menu = document.querySelector('[data-adblock-popup]');
+        if (!(menu instanceof HTMLElement)) return;
+        const height = Math.ceil(menu.offsetHeight);
+        const width = Math.ceil(menu.offsetWidth);
+        void getApi().placeChromeOverlay({
+          kind: 'resize',
+          mode: 'context',
+          width: width >= 120 ? width : 300,
+          height: height >= 80 ? height : 340,
+          x: adblockMenu.x,
+          y: adblockMenu.y,
+        });
+      };
+      const observer = new ResizeObserver(place);
+      let frames = 0;
+      let raf = 0;
+      const watch = () => {
+        const menu = document.querySelector('[data-adblock-popup]');
         if (menu instanceof HTMLElement) {
           observer.observe(menu);
           place();
@@ -349,7 +403,7 @@ export function ChromeOverlay() {
       observer.disconnect();
       cancelAnimationFrame(raf);
     };
-  }, [bookmarkMenu, domainCheck, extensionsMenu, favoriteCount, historyCount, menuOpen, omnibox, panel, quote, siteInfo, tabMenu]);
+  }, [adblockMenu, bookmarkMenu, domainCheck, extensionsMenu, favoriteCount, historyCount, menuOpen, omnibox, pageMenu, panel, quote, siteInfo, tabMenu]);
 
   const onNavigate = (url: string) => {
     getApi().sendChromeAction({ type: 'navigate', url });
@@ -369,6 +423,17 @@ export function ChromeOverlay() {
     );
   }
 
+  if (adblockMenu) {
+    return (
+      <AdblockPopup
+        placed
+        x={adblockMenu.x}
+        y={adblockMenu.y}
+        onClose={() => useBrowserStore.getState().setAdblockMenu(null)}
+      />
+    );
+  }
+
   if (extensionsMenu) {
     return (
       <ExtensionsPopup
@@ -383,6 +448,23 @@ export function ChromeOverlay() {
           getApi().sendChromeAction({ type: 'navigate', url: EXTENSIONS_URL });
           useBrowserStore.getState().setExtensionsMenu(null);
           getApi().sendChromeAction({ type: 'close-extensions-menu' });
+        }}
+      />
+    );
+  }
+
+  if (pageMenu) {
+    return (
+      <PageContextMenu
+        placed
+        menu={pageMenu}
+        onClose={() => {
+          useBrowserStore.getState().setPageMenu(null);
+          getApi().sendChromeAction({ type: 'close-page-menu' });
+        }}
+        onCommand={(command) => {
+          useBrowserStore.getState().setPageMenu(null);
+          getApi().sendChromeAction({ type: 'page-menu-command', command });
         }}
       />
     );

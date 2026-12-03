@@ -27,6 +27,9 @@ export const IpcChannels = {
   CLEAR_SITE_DATA: 'kairobrowser:clear-site-data',
   SET_SITE_PERMISSIONS: 'kairobrowser:set-site-permissions',
   LIST_EXTENSIONS: 'kairobrowser:list-extensions',
+  ADBLOCK_STATE: 'kairobrowser:adblock-state',
+  ADBLOCK_SET: 'kairobrowser:adblock-set',
+  ADBLOCK_SKIPPED: 'kairobrowser:adblock-skipped',
   INSTALL_EXTENSION: 'kairobrowser:install-extension',
   LOAD_UNPACKED_EXTENSION: 'kairobrowser:load-unpacked-extension',
   REMOVE_EXTENSION: 'kairobrowser:remove-extension',
@@ -55,6 +58,8 @@ export const IpcChannels = {
   TAB_CRASHED: 'kairobrowser:tab-crashed',
   DOWNLOAD_UPDATED: 'kairobrowser:download-updated',
   NEW_WINDOW_REQUEST: 'kairobrowser:new-window-request',
+  PAGE_MENU: 'kairobrowser:page-menu',
+  PAGE_MENU_ACTION: 'kairobrowser:page-menu-action',
   EXTENSION_CLOSE_TAB: 'kairobrowser:extension-close-tab',
 } as const;
 

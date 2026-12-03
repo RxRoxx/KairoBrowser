@@ -131,6 +131,39 @@ export interface TabMenuState {
   y: number;
 }
 
+export interface PageMenuState {
+  x: number;
+  y: number;
+  image: boolean;
+  link: boolean;
+  editable: boolean;
+  selection: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  canCut: boolean;
+  canCopy: boolean;
+  canPaste: boolean;
+  canSaveImage: boolean;
+}
+
+export type PageMenuCommand =
+  | 'back'
+  | 'reload'
+  | 'save'
+  | 'print'
+  | 'source'
+  | 'inspect'
+  | 'open-image'
+  | 'save-image'
+  | 'copy-image'
+  | 'copy-image-address'
+  | 'open-link'
+  | 'copy-link'
+  | 'cut'
+  | 'copy'
+  | 'paste'
+  | 'copy-selection';
+
 export type TabMenuCommand =
   | 'new-below'
   | 'split'
@@ -200,7 +233,9 @@ export interface ChromeSnapshot {
   pageZoom: number;
   bookmarkGroups: BookmarkGroup[];
   tabMenu: TabMenuState | null;
+  pageMenu: PageMenuState | null;
   extensionsMenu: { x: number; y: number } | null;
+  adblockMenu: { x: number; y: number } | null;
   bookmarkMenu: { x: number; y: number } | null;
   mutedOrigins: string[];
   omnibox: { x: number; y: number; width: number; index: number } | null;
@@ -218,6 +253,8 @@ export type ChromeAction =
   | { type: 'set-workspace'; id: WorkspaceId }
   | { type: 'tab-command'; tabId: string; command: TabMenuCommand }
   | { type: 'close-tab-menu' }
+  | { type: 'close-page-menu' }
+  | { type: 'page-menu-command'; command: PageMenuCommand }
   | { type: 'close-extensions-menu' }
   | { type: 'close-bookmark-menu' }
   | { type: 'extensions-changed' }
@@ -254,6 +291,7 @@ export interface TabNavigationEvent {
   isLoading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
+  playing: boolean;
 }
 
 export type PageAction =

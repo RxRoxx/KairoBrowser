@@ -60,7 +60,7 @@ export function buildSuggestions(history: HistoryEntry[], draft: string): Sugges
       id: 'search',
       url: parsed.url,
       kind: 'search',
-      title: `${draft.trim()} — Pesquisa DuckDuckGo`,
+      title: `${draft.trim()} — DuckDuckGo search`,
       host: '',
       visits: 0,
       favicon: null,

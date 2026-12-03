@@ -1,11 +1,35 @@
 import { useEffect, useRef, useState } from 'react';
-import { isShellUrl, type ContentBounds } from '../../shared/types';
+import { isShellUrl, type ContentBounds, type SplitLayout } from '../../shared/types';
 import { isIncognitoWindow } from '../incognito';
 import { siteOrigin, tabIsMuted } from '../services/tab-actions';
 import { getApi, isElectron } from '../services/ipc';
 import { useBrowserStore } from '../stores/browser-store';
 
+let latestBounds: ContentBounds = { x: 0, y: 0, width: 0, height: 0 };
+
+/** Drop the page view before React paints the new tab, so Home shows at once. */
+export function hideGuestPages(): void {
+  if (!isElectron() || latestBounds.width < 10) return;
+  const state = useBrowserStore.getState();
+  const ws = state.workspaces[state.activeWorkspaceId];
+  const primary = ws.tabs.find((tab) => tab.id === ws.activeTabId) ?? null;
+  const secondary =
+    ws.splitEnabled && ws.secondaryTabId
+      ? (ws.tabs.find((tab) => tab.id === ws.secondaryTabId) ?? null)
+      : null;
+  const showSecondary = Boolean(secondary && !isShellUrl(secondary.url));
+  const layout: SplitLayout = {
+    enabled: showSecondary,
+    primaryTabId: primary && !isShellUrl(primary.url) ? primary.id : null,
+    secondaryTabId: showSecondary && secondary ? secondary.id : null,
+    ratio: ws.splitRatio,
+    bounds: latestBounds,
+  };
+  void getApi().setLayout(layout);
+}
+
 export function useViewSync(bounds: ContentBounds) {
+  latestBounds = bounds;
   const workspaces = useBrowserStore((s) => s.workspaces);
   const activeWorkspaceId = useBrowserStore((s) => s.activeWorkspaceId);
   const updateTab = useBrowserStore((s) => s.updateTab);
@@ -18,6 +42,7 @@ export function useViewSync(bounds: ContentBounds) {
   const mutedOrigins = useBrowserStore((s) => s.mutedOrigins);
 
   const knownTabs = useRef(new Set<string>());
+  const playing = useRef(new Set<string>());
   const warmUntil = useRef(new Map<string, number>());
   const showing = useRef<string[]>([]);
   const [sweep, setSweep] = useState(0);
@@ -62,6 +87,12 @@ export function useViewSync(bounds: ContentBounds) {
       const workspace = nextWorkspaces[id];
       let local = false;
       const tabs = workspace.tabs.map((tab) => {
+        if (playing.current.has(tab.id)) {
+          if (!tab.hibernated) return tab;
+          local = true;
+          changed = true;
+          return { ...tab, hibernated: false };
+        }
         if (tab.hibernated || tab.pinned || isShellUrl(tab.url)) return tab;
         const onScreen = id === activeId && visible.has(tab.id);
         const warm = (warmUntil.current.get(tab.id) ?? 0) > now;
@@ -154,6 +185,9 @@ export function useViewSync(bounds: ContentBounds) {
         .flatMap((workspace) => workspace.tabs)
         .find((tab) => tab.id === event.tabId);
       if (current && isShellUrl(current.url)) return;
+
+      if (event.playing) playing.current.add(event.tabId);
+      else if (playing.current.delete(event.tabId)) setSweep((value) => value + 1);
 
       updateTab(event.tabId, {
         url: event.url,

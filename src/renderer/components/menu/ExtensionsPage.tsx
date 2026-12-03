@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Shield } from 'lucide-react';
 import type { BrowserExtension } from '../../../shared/extensions';
 import { getApi } from '../../services/ipc';
 import { notifyExtensionsChanged } from './ExtensionsPopup';
@@ -50,6 +51,7 @@ export function ExtensionsPage() {
   const [details, setDetails] = useState<string | null>(null);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
+  const [adblock, setAdblock] = useState({ enabled: true, blocked: 0 });
 
   const refresh = async () => {
     const catalog = await getApi().listExtensions();
@@ -59,6 +61,18 @@ export function ExtensionsPage() {
 
   useEffect(() => {
     void refresh();
+    let alive = true;
+    const tick = () => {
+      void getApi().adblockState().then((state) => {
+        if (alive) setAdblock(state);
+      });
+    };
+    tick();
+    const timer = window.setInterval(tick, 1500);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
   }, []);
 
   const run = async (work: () => Promise<{ ok: boolean; error?: string }>) => {
@@ -163,6 +177,29 @@ export function ExtensionsPage() {
           )}
 
           {status && <p className="mb-4 text-[13px] text-ink-soft">{status}</p>}
+
+          {view === 'mine' && (
+            <article className="mb-5 flex items-center gap-4 rounded-xl bg-surface-1 px-4 py-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-surface-3">
+                <Shield size={18} strokeWidth={1.75} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="text-[14px] font-medium">KairoAdBlocker</div>
+                <p className="mt-0.5 text-[12px] text-ink-soft">
+                  {adblock.blocked.toLocaleString('en-US')} ads blocked on sites and YouTube
+                </p>
+              </div>
+              <Switch
+                checked={adblock.enabled}
+                label={adblock.enabled ? 'Disable KairoAdBlocker' : 'Enable KairoAdBlocker'}
+                onClick={() => {
+                  const next = !adblock.enabled;
+                  setAdblock({ ...adblock, enabled: next });
+                  void getApi().setAdblockEnabled(next).then(setAdblock);
+                }}
+              />
+            </article>
+          )}
 
           {view === 'shortcuts' ? (
             <div className="flex flex-col gap-2">

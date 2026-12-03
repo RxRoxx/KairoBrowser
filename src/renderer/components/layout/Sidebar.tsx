@@ -476,7 +476,7 @@ export function Sidebar({
                 }}
                 className={clsx(
                   'group relative flex h-8 cursor-grab items-center rounded-lg px-2 active:cursor-grabbing',
-                  draggingTab.current ? '' : 'origin-left transition-[transform,color] duration-200 ease-out hover:scale-[1.04]',
+                  'transition-colors',
                   active ? 'bg-white/[0.12] text-ink' : 'text-ink-soft hover:bg-white/[0.06]',
                   secondary && !active && 'ring-1 ring-white/15',
                   tab.hibernated && 'opacity-50',
@@ -498,7 +498,7 @@ export function Sidebar({
                     event.stopPropagation();
                     onCloseTab(tab.id);
                   }}
-                  title="Fechar"
+                  title="Close"
                 >
                   <X size={12} className="text-ink-faint hover:text-danger" />
                 </button>
@@ -510,7 +510,7 @@ export function Sidebar({
           <button
             type="button"
             onClick={onNewTab}
-            className="mt-1 flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-[13px] text-ink-soft transition-[transform,color] duration-200 ease-out hover:scale-[1.04] hover:bg-white/[0.06] hover:text-ink"
+            className="mt-1 flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-[13px] text-ink-soft transition-colors hover:bg-white/[0.06] hover:text-ink"
           >
             <Plus size={15} strokeWidth={1.75} />
             New Tab

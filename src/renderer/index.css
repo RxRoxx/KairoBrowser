@@ -119,11 +119,11 @@ html[data-corners='round'] {
   }
 
   .chrome-blur {
-    background: #141414;
+    background: var(--color-surface-1);
   }
 
   .sidebar-glass {
-    background: #141414;
+    background: var(--color-surface-1);
   }
 
   .load-shine {

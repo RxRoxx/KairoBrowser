@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { IpcChannels } from '../shared/channels';
 import { grantActiveTab } from './extension-host';
-import { firefoxUserAgent, isGoogleSignIn, presentFor, presentGoogle, userAgentFor } from './webstore';
+import { isGoogleSignIn, presentFor, presentGoogle, userAgentFor } from './webstore';
 
 let popup: WebContentsView | null = null;
 let popupId: string | null = null;
@@ -344,7 +344,7 @@ export function beginExtensionAuth(opener: WebContents, url: string): void {
     if (isGoogleSignIn(target) && !presented) {
       presented = true;
       void presentGoogle(wc).then(() => {
-        if (!wc.isDestroyed()) void wc.loadURL(target, { userAgent: firefoxUserAgent() }).catch(() => undefined);
+        if (!wc.isDestroyed()) void wc.loadURL(target, { userAgent: userAgentFor(target) }).catch(() => undefined);
       });
       return;
     }
@@ -360,7 +360,7 @@ export function beginExtensionAuth(opener: WebContents, url: string): void {
     presented = true;
     event.preventDefault();
     void presentGoogle(wc).then(() => {
-      if (!wc.isDestroyed()) void wc.loadURL(target, { userAgent: firefoxUserAgent() }).catch(() => undefined);
+      if (!wc.isDestroyed()) void wc.loadURL(target, { userAgent: userAgentFor(target) }).catch(() => undefined);
     });
   };
   wc.on('will-navigate', watch);

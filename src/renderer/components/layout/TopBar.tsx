@@ -4,7 +4,9 @@ import {
   EllipsisVertical,
   PanelLeftOpen,
   Puzzle,
+  Shield,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import type { BrowserExtension } from '../../../shared/extensions';
 import { isIncognitoWindow } from '../../incognito';
@@ -43,11 +45,16 @@ export function TopBar({
   const cleanSidebar = useBrowserStore((s) => s.sidebarStyle === 'clean');
   const menuOpen = useBrowserStore((s) => s.commandPaletteOpen);
   const panelOpen = useBrowserStore((s) => s.browserPanel);
+  const downloadReady = useBrowserStore((s) => s.downloadReady);
+  const downloadBurst = useBrowserStore((s) => s.downloadBurst);
   const setMenuOpen = useBrowserStore((s) => s.setCommandPaletteOpen);
   const menuRef = useRef<HTMLDivElement>(null);
   const extensionsWasOpen = useRef(false);
+  const adblockWasOpen = useRef(false);
   const extensionsMenu = useBrowserStore((s) => s.extensionsMenu);
+  const adblockMenu = useBrowserStore((s) => s.adblockMenu);
   const extensionsEpoch = useBrowserStore((s) => s.extensionsEpoch);
+  const [adblock, setAdblock] = useState({ enabled: true, blocked: 0 });
   const [pinnedExtensions, setPinnedExtensions] = useState<BrowserExtension[]>([]);
   const setSplitRatio = useBrowserStore((s) => s.setSplitRatio);
   const ws = useBrowserStore((s) => s.getActiveWorkspace());
@@ -65,12 +72,28 @@ export function TopBar({
   }, [extensionsEpoch]);
 
   useEffect(() => {
-    if (!menuOpen && !panelOpen && !extensionsMenu) return;
+    if (!isElectron()) return;
+    let alive = true;
+    const tick = () => {
+      void getApi().adblockState().then((state) => {
+        if (alive) setAdblock(state);
+      });
+    };
+    tick();
+    const timer = window.setInterval(tick, 1500);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!menuOpen && !panelOpen && !extensionsMenu && !adblockMenu) return;
     const onPointer = (event: MouseEvent) => {
       const target = event.target;
       if (menuRef.current?.contains(target as Node)) return;
-      if (target instanceof Element && target.closest('[data-menu-panel], [data-extensions-popup]')) return;
-      useBrowserStore.setState({ commandPaletteOpen: false, browserPanel: null, extensionsMenu: null });
+      if (target instanceof Element && target.closest('[data-menu-panel], [data-extensions-popup], [data-adblock-popup]')) return;
+      useBrowserStore.setState({ commandPaletteOpen: false, browserPanel: null, extensionsMenu: null, adblockMenu: null });
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -83,13 +106,13 @@ export function TopBar({
       window.removeEventListener('mousedown', onPointer);
       window.removeEventListener('keydown', onKey);
     };
-  }, [extensionsMenu, menuOpen, panelOpen]);
+  }, [adblockMenu, extensionsMenu, menuOpen, panelOpen]);
 
   return (
     <header className="drag-region flex h-11 shrink-0 items-center gap-2 border-b border-line-soft px-2 chrome-blur">
       <div className="no-drag flex items-center gap-2" onMouseEnter={onSidebarPeek}>
         {!cleanSidebar && (
-          <IconButton title="Abre ao passar o rato na esquerda">
+          <IconButton title="Opens when the pointer reaches the left edge">
             <PanelLeftOpen size={14} strokeWidth={1.75} />
           </IconButton>
         )}
@@ -128,7 +151,7 @@ export function TopBar({
           </IconButton>
         ))}
         <IconButton
-          title="Extensões"
+          title="Extensions"
           active={Boolean(extensionsMenu)}
           onMouseDown={() => {
             guardChromeDismiss();
@@ -150,6 +173,35 @@ export function TopBar({
         >
           <Puzzle size={14} strokeWidth={1.75} />
         </IconButton>
+        <button
+          type="button"
+          title="KairoAdBlocker"
+          onMouseDown={() => {
+            guardChromeDismiss();
+            adblockWasOpen.current = useBrowserStore.getState().adblockMenu !== null;
+          }}
+          onClick={(event) => {
+            if (adblockWasOpen.current) {
+              adblockWasOpen.current = false;
+              useBrowserStore.getState().setAdblockMenu(null);
+              return;
+            }
+            const rect = event.currentTarget.getBoundingClientRect();
+            const width = 300;
+            useBrowserStore.getState().setAdblockMenu({
+              x: Math.max(8, rect.right - width),
+              y: rect.bottom + 6,
+            });
+          }}
+          className={`no-drag inline-flex h-7 items-center gap-1 rounded-md px-1.5 hover:bg-surface-3 hover:text-ink ${
+            adblockMenu || adblock.enabled ? 'text-ink' : 'text-ink-soft opacity-50'
+          } ${adblockMenu ? 'bg-surface-3' : ''}`}
+        >
+          <Shield size={14} strokeWidth={1.75} />
+          <span className="min-w-4 text-[10px] tabular-nums">
+            {adblock.blocked > 9999 ? `${Math.floor(adblock.blocked / 1000)}k` : adblock.blocked}
+          </span>
+        </button>
         <IconButton
           title="Downloads"
           data-downloads-anchor=""
@@ -165,7 +217,7 @@ export function TopBar({
             store.openBrowserPanel('downloads');
           }}
         >
-          <Download size={14} strokeWidth={1.75} />
+          <DownloadMark ready={downloadReady} burst={downloadBurst} />
         </IconButton>
         <IconButton
           title="Split view (⌘\\)"
@@ -179,7 +231,7 @@ export function TopBar({
             <button
               type="button"
               className="px-1 text-[11px] text-ink-faint hover:text-ink"
-              title="Painel esquerdo menor"
+              title="Smaller left pane"
               onClick={() => setSplitRatio(ws.splitRatio - 0.05)}
             >
               ‹
@@ -190,7 +242,7 @@ export function TopBar({
             <button
               type="button"
               className="px-1 text-[11px] text-ink-faint hover:text-ink"
-              title="Painel esquerdo maior"
+              title="Larger left pane"
               onClick={() => setSplitRatio(ws.splitRatio + 0.05)}
             >
               ›
@@ -216,6 +268,7 @@ export function TopBar({
                 commandPaletteOpen: true,
                 browserPanel: null,
                 extensionsMenu: null,
+                adblockMenu: null,
                 bookmarkMenu: null,
                 omnibox: null,
                 quote: null,
@@ -236,5 +289,80 @@ export function TopBar({
         </div>
       </div>
     </header>
+  );
+}
+
+const enterEase = [0.16, 1, 0.3, 1] as const;
+const exitEase = [0.7, 0, 0.84, 0] as const;
+
+function DownloadMark({ ready, burst }: { ready: boolean; burst: number }) {
+  const [checking, setChecking] = useState(false);
+
+  useEffect(() => {
+    if (!ready || burst === 0) {
+      setChecking(false);
+      return;
+    }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setChecking(false);
+      return;
+    }
+    setChecking(true);
+    const id = window.setTimeout(() => setChecking(false), 420);
+    return () => window.clearTimeout(id);
+  }, [burst, ready]);
+
+  const glyph = checking ? (
+    <motion.span
+      key={`check-${burst}`}
+      className="absolute inset-0 flex items-center justify-center text-[#3dd68c]"
+      initial={{ opacity: 0, scale: 0.55, filter: 'blur(2px)' }}
+      animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
+      exit={{ opacity: 0, scale: 0.55, filter: 'blur(2px)', transition: { duration: 0.16, ease: exitEase } }}
+      transition={{
+        type: 'spring',
+        visualDuration: 0.26,
+        bounce: 0,
+        opacity: { duration: 0.16, ease: enterEase },
+        filter: { duration: 0.16, ease: enterEase },
+      }}
+    >
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <motion.path
+          d="M4 12.5l5 5L20 6.5"
+          initial={{ pathLength: 0, opacity: 0 }}
+          animate={{ pathLength: 1, opacity: 1 }}
+          transition={{
+            pathLength: { duration: 0.24, ease: enterEase, delay: 0.04 },
+            opacity: { duration: 0.12, delay: 0.04 },
+          }}
+        />
+      </svg>
+    </motion.span>
+  ) : (
+    <motion.span
+      key={ready ? 'ready' : 'idle'}
+      className="absolute inset-0 flex items-center justify-center"
+      initial={burst === 0 ? false : { opacity: 0, scale: 0.55, filter: 'blur(2px)' }}
+      animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
+      exit={{ opacity: 0, scale: 0.55, filter: 'blur(2px)', transition: { duration: 0.16, ease: exitEase } }}
+      transition={{
+        type: 'spring',
+        visualDuration: 0.26,
+        bounce: 0,
+        opacity: { duration: 0.16, ease: enterEase },
+        filter: { duration: 0.16, ease: enterEase },
+      }}
+    >
+      <Download size={14} strokeWidth={1.75} className={ready ? 'text-[#3dd68c]' : undefined} />
+    </motion.span>
+  );
+
+  return (
+    <span className="relative inline-flex h-3.5 w-3.5 items-center justify-center">
+      <AnimatePresence mode="wait" initial={false}>
+        {glyph}
+      </AnimatePresence>
+    </span>
   );
 }

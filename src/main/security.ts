@@ -8,7 +8,8 @@ import {
   thirdPartyAllowed,
 } from './site-info';
 import { siteOrigin } from '../shared/types';
-import { chromeUserAgent, edgeUserAgent, firefoxUserAgent, isGoogleSignIn, isPinterest } from './webstore';
+import { installHeaderChain, stripOriginRpcHeaders } from './origin-hook';
+import { chromeUserAgent, edgeUserAgent, isGoogleSignIn, isPinterest } from './webstore';
 
 const ALLOWED_PERMISSIONS = new Set([
   'clipboard-read',
@@ -71,6 +72,7 @@ const hardened = new WeakSet<Session>();
 export function hardenSession(ses: Session = session.defaultSession): void {
   if (hardened.has(ses)) return;
   hardened.add(ses);
+  installHeaderChain(ses);
   ses.webRequest.onBeforeSendHeaders({ urls: ['*://*/*'] }, (details, callback) => {
     const page = (details as { initiator?: string }).initiator || details.referrer;
     const blockThird =
@@ -80,19 +82,10 @@ export function hardenSession(ses: Session = session.defaultSession): void {
       !thirdPartyAllowed(ses, page);
     const send = (headers: Record<string, string>) => {
       if (blockThird) dropCookieHeaders(headers, 'cookie');
+      stripOriginRpcHeaders(ses, details, headers);
       callback({ requestHeaders: headers });
     };
     try {
-      if (isGoogleSignIn(details.url) || isGoogleSignIn(details.referrer)) {
-        const headers = { ...details.requestHeaders };
-        for (const key of Object.keys(headers)) {
-          const name = key.toLowerCase();
-          if (name === 'user-agent' || name.startsWith('sec-ch-ua')) delete headers[key];
-        }
-        headers['User-Agent'] = firefoxUserAgent();
-        callback({ requestHeaders: headers });
-        return;
-      }
       // Replacing the header map drops a websocket handshake and cancels a
       // main-frame redirect, which sends the tab back to the previous page.
       // The page agent already applies, so leave those requests untouched.
@@ -100,7 +93,9 @@ export function hardenSession(ses: Session = session.defaultSession): void {
         details.resourceType === 'mainFrame' ||
         details.resourceType === 'webSocket' ||
         details.url.startsWith('ws:') ||
-        details.url.startsWith('wss:')
+        details.url.startsWith('wss:') ||
+        isGoogleSignIn(details.url) ||
+        isGoogleSignIn(details.referrer)
       ) {
         callback({});
         return;

@@ -1,5 +1,5 @@
 import { useMemo, type CSSProperties } from 'react';
-import { EXTENSIONS_URL, isShellUrl, isSiteSettingsUrl, paneBounds, type ContentBounds } from '../../../shared/types';
+import { EXTENSIONS_URL, isHomeUrl, isShellUrl, isSiteSettingsUrl, paneBounds, type ContentBounds } from '../../../shared/types';
 import { useContentBounds } from '../../hooks/useContentBounds';
 import { useViewSync } from '../../hooks/useViewSync';
 import { isElectron } from '../../services/ipc';
@@ -114,6 +114,7 @@ export function ContentArea({
     height: bounds.height,
   };
   const split = Boolean(ws.splitEnabled && secondary);
+  const homeFull = !split && primaryShell && isHomeUrl(primary?.url);
   const shellPanes: Array<'full' | 'left' | 'right'> = [];
   if (split) {
     if (primaryShell) shellPanes.push('left');
@@ -146,9 +147,16 @@ export function ContentArea({
           />
         );
       })}
+      <div
+        className={split ? 'hidden' : 'absolute z-10'}
+        style={{ left: 0, top: 0, ...zoomFill(pageZoom, host.width || bounds.width, host.height || bounds.height) }}
+      >
+        <HomePage onNavigate={onNavigate} />
+      </div>
       {shellPanes.map((side) => {
         const rect = paneBounds(host, side, ws.splitRatio);
         const url = side === 'right' ? secondary?.url : primary?.url;
+        if (!url || (side === 'full' && isHomeUrl(url))) return null;
         return (
           <div
             key={side}

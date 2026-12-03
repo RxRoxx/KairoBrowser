@@ -48,7 +48,7 @@ export function FrameMeter() {
       <span>{sample ? `${sample.ms} ms` : '— ms'}</span>
       <span>{sample ? `${sample.fps} fps` : '— fps'}</span>
       <span className={`ml-auto ${stable ? 'text-[#3dd68c]' : 'text-danger'}`}>
-        {sample ? (stable ? 'Stable' : 'Problemas') : '—'}
+        {sample ? (stable ? 'Stable' : 'Issues') : '—'}
       </span>
     </div>
   );

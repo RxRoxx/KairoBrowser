@@ -81,21 +81,21 @@ export function NavControls({
   return (
     <div className="no-drag relative flex items-center gap-0.5">
       <IconButton
-        title="Voltar"
+        title="Back"
         disabled={!tab?.canGoBack}
         onClick={onBack}
       >
         <ArrowLeft size={14} strokeWidth={1.75} />
       </IconButton>
       <IconButton
-        title="Avançar"
+        title="Forward"
         disabled={!tab?.canGoForward}
         onClick={onForward}
       >
         <ArrowRight size={14} strokeWidth={1.75} />
       </IconButton>
       <IconButton
-        title={tab?.isLoading ? 'A atualizar' : 'Recarregar'}
+        title={tab?.isLoading ? 'Stop' : 'Reload'}
         onClick={tab?.isLoading ? onStop : onReload}
       >
         <RotateCw
@@ -104,7 +104,7 @@ export function NavControls({
           className={tab?.isLoading ? 'animate-spin' : undefined}
         />
       </IconButton>
-      <IconButton title="Página inicial" onClick={onHome}>
+      <IconButton title="Home" onClick={onHome}>
         <House size={14} strokeWidth={1.75} />
       </IconButton>
       <div className="absolute left-full top-1/2 -translate-y-1/2 pl-1.5">

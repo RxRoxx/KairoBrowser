@@ -1,5 +1,5 @@
 import { Check, ImagePlus, Monitor, Palette, Search, X } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { parseAddressBarInput } from '../../../shared/address';
 import { Logo } from '../common/Logo';
 import {
@@ -24,7 +24,7 @@ import {
   useTheme,
 } from '../../theme';
 
-export function HomePage({ onNavigate }: { onNavigate?: (url: string) => void }) {
+export const HomePage = memo(function HomePage({ onNavigate }: { onNavigate?: (url: string) => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const shownUrl = useRef<string | null>(null);
   const userChanged = useRef(false);
@@ -36,7 +36,6 @@ export function HomePage({ onNavigate }: { onNavigate?: (url: string) => void })
   const [showBrand, setShowBrand] = useState(initialPrefs.showBrand);
   const [open, setOpen] = useState(false);
   const [deviceAccent, setDeviceAccent] = useState('#d09db0');
-  const [query, setQuery] = useState('');
   const theme = useTheme();
   const customizeOpen = useBrowserStore((s) => s.customizeOpen);
   const setCustomizeOpen = useBrowserStore((s) => s.setCustomizeOpen);
@@ -157,14 +156,6 @@ export function HomePage({ onNavigate }: { onNavigate?: (url: string) => void })
 
   const deviceOn = theme.mode === 'device';
 
-  const search = (event: FormEvent) => {
-    event.preventDefault();
-    const trimmed = query.trim();
-    if (!trimmed || !onNavigate) return;
-    onNavigate(parseAddressBarInput(trimmed).url);
-    setQuery('');
-  };
-
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#111113]">
       {bg && (
@@ -180,18 +171,7 @@ export function HomePage({ onNavigate }: { onNavigate?: (url: string) => void })
         <div className="absolute inset-0 z-20 flex items-center justify-center px-6">
           <div className="flex w-full max-w-[560px] -translate-y-8 flex-col items-center">
             <Logo className="h-20 drop-shadow-[0_10px_28px_rgba(0,0,0,0.55)]" />
-            <form className="mt-3 w-full" onSubmit={search}>
-              <label className="flex h-12 items-center gap-3 rounded-full bg-white/95 px-4 shadow-[0_10px_32px_rgba(0,0,0,0.28)]">
-                <Search size={16} className="shrink-0 text-neutral-500" strokeWidth={1.75} />
-                <input
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Search"
-                  spellCheck={false}
-                  className="no-drag min-w-0 flex-1 bg-transparent text-[15px] text-neutral-900 outline-none placeholder:text-neutral-400"
-                />
-              </label>
-            </form>
+            <HomeSearch onNavigate={onNavigate} />
             <p className="mt-3 text-[12px] tracking-wide text-white/90 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
               powered by DuckDuckGo
             </p>
@@ -220,7 +200,7 @@ export function HomePage({ onNavigate }: { onNavigate?: (url: string) => void })
       {open && (
         <button
           type="button"
-          aria-label="Fechar"
+          aria-label="Close"
           className="fixed inset-0 z-40 cursor-default bg-black/25"
           onClick={() => {
             setOpen(false);
@@ -238,7 +218,7 @@ export function HomePage({ onNavigate }: { onNavigate?: (url: string) => void })
           <span className="text-[13px] font-medium">Customize</span>
           <button
             type="button"
-            title="Fechar"
+            title="Close"
             onClick={() => {
               setOpen(false);
               setCustomizeOpen(false);
@@ -531,6 +511,34 @@ export function HomePage({ onNavigate }: { onNavigate?: (url: string) => void })
         </div>
       </aside>
     </div>
+  );
+});
+
+function HomeSearch({ onNavigate }: { onNavigate?: (url: string) => void }) {
+  const [query, setQuery] = useState('');
+  return (
+    <form
+      className="mt-3 w-full"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const trimmed = query.trim();
+        if (!trimmed || !onNavigate) return;
+        onNavigate(parseAddressBarInput(trimmed).url);
+        setQuery('');
+      }}
+    >
+      <label className="flex h-12 items-center gap-3 rounded-full bg-white/95 px-4 shadow-[0_10px_32px_rgba(0,0,0,0.28)]">
+        <Search size={16} className="shrink-0 text-neutral-500" strokeWidth={1.75} />
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search"
+          spellCheck={false}
+          autoComplete="off"
+          className="no-drag min-w-0 flex-1 bg-transparent text-[15px] text-neutral-900 outline-none placeholder:text-neutral-400"
+        />
+      </label>
+    </form>
   );
 }
 

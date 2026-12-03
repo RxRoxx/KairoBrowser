@@ -76,6 +76,8 @@ const stub: KairoBrowserApi = {
   clearSiteData: async () => undefined,
   setSitePermissions: async () => undefined,
   listExtensions: async () => ({ items: [], pinNew: true }),
+  adblockState: async () => ({ enabled: true, blocked: 0, pageBlocked: 0, pageHost: '', skipped: 0, ready: false }),
+  setAdblockEnabled: async (enabled) => ({ enabled, blocked: 0, pageBlocked: 0, pageHost: '', skipped: 0, ready: false }),
   installExtension: async () => ({ ok: false, error: 'Chrome extensions load in the desktop app.' }),
   loadUnpackedExtension: async () => ({ ok: false, error: 'Chrome extensions load in the desktop app.' }),
   removeExtension: async () => ({ ok: false, error: 'Chrome extensions load in the desktop app.' }),
@@ -101,6 +103,8 @@ const stub: KairoBrowserApi = {
   onTabUpdated: () => () => undefined,
   onDownloadUpdated: () => () => undefined,
   onNewWindowRequest: () => () => undefined,
+  onPageMenu: () => () => undefined,
+  runPageMenu: async () => undefined,
   onExtensionCloseTab: () => () => undefined,
   platform: 'linux',
 };

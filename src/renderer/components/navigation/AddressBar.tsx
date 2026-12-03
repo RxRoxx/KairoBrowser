@@ -11,13 +11,14 @@ import { getApi, isElectron } from '../../services/ipc';
 import { useBrowserStore } from '../../stores/browser-store';
 import dexscreenerLogo from '../../assets/dexscreener.png';
 import solscanLogo from '../../assets/solscan.png';
-import { guardChromeDismiss } from '../../services/chrome-sync';
+import { addressTyping, guardChromeDismiss, setLiveAddressDraft } from '../../services/chrome-sync';
+import type { ChromeSnapshot } from '../../../shared/types';
 import { AddressSuggestions } from './AddressSuggestions';
 import { ContractActions } from './ContractActions';
 import { DomainCheckMenu } from './DomainCheckMenu';
 import { SiteInfoMenu } from './SiteInfoMenu';
 import { buildSuggestions } from './suggestions';
-import { isHomeUrl, siteOrigin } from '../../../shared/types';
+import { addressBarValue, isHomeUrl, siteOrigin } from '../../../shared/types';
 
 interface Props {
   onNavigate: (url: string) => void;
@@ -30,7 +31,6 @@ export function AddressBar({ onNavigate }: Props) {
     return workspace?.tabs.find((tab) => tab.id === workspace.activeTabId)?.isLoading ?? false;
   });
   const addTab = useBrowserStore((s) => s.addTab);
-  const setAddressDraft = useBrowserStore((s) => s.setAddressDraft);
   const showContractActions = useBrowserStore((s) => s.showContractActions);
   const setShowContractActions = useBrowserStore((s) => s.setShowContractActions);
   const history = useBrowserStore((s) => s.history);
@@ -44,15 +44,19 @@ export function AddressBar({ onNavigate }: Props) {
   const [focused, setFocused] = useState(false);
   const [editing, setEditing] = useState(false);
   const [armed, setArmed] = useState(false);
+  const [text, setText] = useState(addressDraft);
   const inputRef = useRef<HTMLInputElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef(addressDraft);
+  const focusedRef = useRef(false);
+  const suggestTimer = useRef(0);
 
-  const parsed = parseAddressBarInput(addressDraft);
-  const solana = isSolanaAddress(addressDraft);
-  const coin = solanaAddressInLink(addressDraft);
+  const parsed = parseAddressBarInput(text);
+  const solana = isSolanaAddress(text);
+  const coin = solanaAddressInLink(text);
   const coinLinks = coin ? solanaQuickLinks(coin) : null;
-  const shown = focused ? addressDraft : cleanLink(addressDraft);
-  const rows = focused && editing && !solana ? buildSuggestions(history, addressDraft) : [];
+  const shown = focused ? text : cleanLink(addressDraft);
+  const rows = focused && editing && !solana ? buildSuggestions(history, text) : [];
   const electron = isElectron();
   const starred = Boolean(
     activeUrl && !isHomeUrl(activeUrl) && favorites.some((fav) => fav.url === activeUrl),
@@ -78,9 +82,9 @@ export function AddressBar({ onNavigate }: Props) {
     useBrowserStore.setState({ omnibox: null });
   };
 
-  const placeSuggestions = (index: number) => {
+  const placeSuggestions = (index: number, count = rows.length) => {
     const rect = wrapRef.current?.getBoundingClientRect();
-    if (!rect || rows.length === 0) {
+    if (!rect || count === 0) {
       useBrowserStore.setState({ omnibox: null });
       return;
     }
@@ -94,22 +98,44 @@ export function AddressBar({ onNavigate }: Props) {
       commandPaletteOpen: false,
       browserPanel: null,
       extensionsMenu: null,
+      adblockMenu: null,
       tabMenu: null,
+      pageMenu: null,
       quote: null,
     });
   };
 
   useEffect(() => {
-    if (solana) {
-      useBrowserStore.setState({ omnibox: null });
-      return;
-    }
-    if (!focused) return;
-    const index = armed ? (useBrowserStore.getState().omnibox?.index ?? 0) : 0;
-    placeSuggestions(index);
-    // Reposition when the text or the number of matches changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [addressDraft, focused, rows.length, solana]);
+    let lastId = '';
+    let lastUrl = '';
+    const showTab = () => {
+      const state = useBrowserStore.getState();
+      const ws = state.workspaces[state.activeWorkspaceId];
+      const id = ws?.activeTabId ?? '';
+      const url = ws?.tabs.find((tab) => tab.id === id)?.url ?? '';
+      if (id === lastId && addressTyping()) return;
+      if (id === lastId && url === lastUrl) return;
+      const switched = lastId !== '' && id !== lastId;
+      lastId = id;
+      lastUrl = url;
+      if (suggestTimer.current) window.clearTimeout(suggestTimer.current);
+      suggestTimer.current = 0;
+      const next = addressBarValue(url);
+      setLiveAddressDraft(null);
+      focusedRef.current = false;
+      textRef.current = next;
+      setText(next);
+      setFocused(false);
+      setEditing(false);
+      const field = inputRef.current;
+      if (field) {
+        field.value = cleanLink(next);
+        if (switched && document.activeElement === field) field.blur();
+      }
+    };
+    showTab();
+    return useBrowserStore.subscribe(showTab);
+  }, []);
 
   const openCoinTab = (url: string) => {
     const tab = addTab(url);
@@ -117,12 +143,14 @@ export function AddressBar({ onNavigate }: Props) {
   };
 
   const submit = () => {
-    if (solana) {
+    const live = textRef.current;
+    if (isSolanaAddress(live)) {
       setShowContractActions(true);
       return;
     }
-    const chosen = armed ? rows[Math.min(omnibox?.index ?? 0, Math.max(rows.length - 1, 0))] : undefined;
-    const url = chosen?.url ?? parseAddressBarInput(addressDraft).url;
+    const liveRows = buildSuggestions(useBrowserStore.getState().history, live);
+    const chosen = armed ? liveRows[Math.min(omnibox?.index ?? 0, Math.max(liveRows.length - 1, 0))] : undefined;
+    const url = chosen?.url ?? parseAddressBarInput(live).url;
     onNavigate(url);
     setShowContractActions(false);
     closeSuggestions();
@@ -142,7 +170,7 @@ export function AddressBar({ onNavigate }: Props) {
           <span className="rounded bg-accent-dim px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent">
             CA
           </span>
-        ) : !addressDraft.trim() || parsed.kind === 'search' ? (
+        ) : !text.trim() || parsed.kind === 'search' ? (
           <Search size={13} className="shrink-0 text-ink-faint" />
         ) : siteOrigin(focused ? addressDraft : activeUrl) ? (
           <button
@@ -168,7 +196,9 @@ export function AddressBar({ onNavigate }: Props) {
                 commandPaletteOpen: false,
                 browserPanel: null,
                 extensionsMenu: null,
+      adblockMenu: null,
                 tabMenu: null,
+      pageMenu: null,
                 quote: null,
               });
             }}
@@ -182,21 +212,41 @@ export function AddressBar({ onNavigate }: Props) {
         <input
           id="kairo-address"
           ref={inputRef}
-          value={shown}
+          defaultValue={shown}
           onChange={(e) => {
-            setEditing(true);
-            setArmed(false);
-            setAddressDraft(e.target.value);
-            if (isSolanaAddress(e.target.value)) {
-              setShowContractActions(true);
-            } else {
-              setShowContractActions(false);
-            }
+            textRef.current = e.target.value;
+            setLiveAddressDraft(textRef.current);
+            if (suggestTimer.current) return;
+            suggestTimer.current = window.setTimeout(() => {
+              suggestTimer.current = 0;
+              if (!focusedRef.current) return;
+              const live = textRef.current;
+              if (isSolanaAddress(live)) {
+                if (useBrowserStore.getState().omnibox) useBrowserStore.setState({ omnibox: null });
+                if (!useBrowserStore.getState().showContractActions) setShowContractActions(true);
+                return;
+              }
+              if (useBrowserStore.getState().showContractActions) setShowContractActions(false);
+              let box = useBrowserStore.getState().omnibox;
+              if (!box) {
+                const rect = wrapRef.current?.getBoundingClientRect();
+                if (!rect) return;
+                box = {
+                  x: Math.round(rect.left),
+                  y: Math.round(rect.bottom + 6),
+                  width: Math.round(rect.width),
+                  index: 0,
+                };
+                useBrowserStore.setState({ omnibox: box });
+              }
+              void getApi().publishChromeState({ addressDraft: live, omnibox: box } as ChromeSnapshot);
+            }, 0);
           }}
           onFocus={(event) => {
             const field = event.currentTarget;
             const keep = field.dataset.keep === '1';
             delete field.dataset.keep;
+            focusedRef.current = true;
             setFocused(true);
             if (keep) return;
             setEditing(false);
@@ -206,23 +256,35 @@ export function AddressBar({ onNavigate }: Props) {
               if (document.activeElement !== field || field.value !== typedBefore) return;
               field.select();
             });
-            if (isSolanaAddress(addressDraft)) setShowContractActions(true);
+            if (isSolanaAddress(textRef.current)) setShowContractActions(true);
           }}
           onBlur={() => {
+            if (suggestTimer.current) window.clearTimeout(suggestTimer.current);
+            suggestTimer.current = 0;
+            focusedRef.current = false;
             setFocused(false);
+            setEditing(false);
+            setLiveAddressDraft(null);
+            const tab = useBrowserStore.getState().getActiveTab();
+            const next = addressBarValue(tab?.url ?? '');
+            textRef.current = next;
+            setText(next);
+            if (inputRef.current) inputRef.current.value = cleanLink(next);
+            useBrowserStore.setState({ addressDraft: next, omnibox: null });
             if (!electron) closeSuggestions();
           }}
           onKeyDown={(e) => {
-            if (e.key === 'ArrowDown' && rows.length > 0) {
+            const liveRows = buildSuggestions(useBrowserStore.getState().history, textRef.current);
+            if (e.key === 'ArrowDown' && liveRows.length > 0) {
               e.preventDefault();
               setArmed(true);
-              placeSuggestions(Math.min((omnibox?.index ?? 0) + 1, rows.length - 1));
+              placeSuggestions(Math.min((omnibox?.index ?? 0) + 1, liveRows.length - 1), liveRows.length);
               return;
             }
-            if (e.key === 'ArrowUp' && rows.length > 0) {
+            if (e.key === 'ArrowUp' && liveRows.length > 0) {
               e.preventDefault();
               setArmed(true);
-              placeSuggestions(Math.max((omnibox?.index ?? 0) - 1, 0));
+              placeSuggestions(Math.max((omnibox?.index ?? 0) - 1, 0), liveRows.length);
               return;
             }
             if (e.key === 'Enter') {
@@ -236,7 +298,7 @@ export function AddressBar({ onNavigate }: Props) {
             }
           }}
           spellCheck={false}
-          placeholder="Pesquisar no DuckDuckGo, URL ou contrato Solana"
+          placeholder="Search DuckDuckGo, URL, or Solana contract"
           className="no-drag min-w-0 flex-1 bg-transparent text-[12.5px] text-ink outline-none placeholder:text-ink-faint"
         />
         {coinLinks && (
@@ -283,7 +345,9 @@ export function AddressBar({ onNavigate }: Props) {
                   commandPaletteOpen: false,
                   browserPanel: null,
                   extensionsMenu: null,
+      adblockMenu: null,
                   tabMenu: null,
+      pageMenu: null,
                   quote: null,
                 });
               }}
@@ -297,7 +361,7 @@ export function AddressBar({ onNavigate }: Props) {
         )}
         <button
           type="button"
-          title="Favoritos"
+          title="Bookmarks"
           className={`no-drag flex h-5 w-5 shrink-0 items-center justify-center rounded ${
             bookmarkMenu || starred ? 'text-ink' : 'text-ink-faint hover:bg-white/10 hover:text-ink'
           }`}
@@ -353,7 +417,7 @@ export function AddressBar({ onNavigate }: Props) {
 
       {showContractActions && solana && (
         <ContractActions
-          address={addressDraft.trim()}
+          address={text.trim()}
           onOpen={(url) => {
             onNavigate(url);
             setShowContractActions(false);

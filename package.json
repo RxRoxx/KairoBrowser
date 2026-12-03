@@ -23,7 +23,7 @@
     "dev:web": "vite --config vite.web.config.mts",
     "build": "vite build --config vite.web.config.mts",
     "preview": "vite preview --config vite.web.config.mts",
-    "package": "electron-forge package",
+    "package": "node scripts/stage-adblock.mjs && electron-forge package",
     "make": "electron-forge make",
     "release": "electron-forge release",
     "lint": "oxlint && oxfmt --check",
@@ -53,6 +53,7 @@
     "vite": "^8.4.0"
   },
   "dependencies": {
+    "@ghostery/adblocker-electron": "^2.20.3",
     "@scure/bip39": "^2.4.0",
     "@solana/spl-token": "^0.4.15",
     "@solana/web3.js": "^1.99.0",

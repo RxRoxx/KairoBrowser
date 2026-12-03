@@ -23,6 +23,15 @@ export function chromeUserAgent(): string {
 }
 
 /**
+ * Electron's own agent, without the app name. A Chrome agent sends Google
+ * sign-in into GlifWebSignIn, and that check rejects this runtime.
+ */
+export function electronUserAgent(): string {
+  const electron = process.versions.electron || '45.5.0';
+  return `Mozilla/5.0 (${platformToken()}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVersion()} Electron/${electron} Safari/537.36`;
+}
+
+/**
  * Chrome plus the Edge token. Pinterest's "Continue with Google" button
  * otherwise takes the FedCM path, which this browser cannot show, and the
  * click does nothing. Edge uses the normal login window.
@@ -45,7 +54,7 @@ export function isGoogleSignIn(url: string): boolean {
   }
 }
 
-/** Pinterest is the only site that needs the Edge token. Every other page stays Chrome. */
+/** Pinterest is the only site that needs the Edge token. Google sign-in uses Electron's agent. */
 export function isPinterest(url: string): boolean {
   try {
     return new URL(url).hostname.toLowerCase().split('.').includes('pinterest');
@@ -54,11 +63,7 @@ export function isPinterest(url: string): boolean {
   }
 }
 
-/**
- * Google rejects sign-in from an embedded Chromium, including one whose
- * User-Agent only says Chrome. Firefox is a supported browser and sends no
- * client hints, so the sign-in page is presented as Firefox.
- */
+/** Kept for callers that still want a Firefox string. Google sign-in uses electronUserAgent(). */
 export function firefoxUserAgent(): string {
   const platform =
     process.platform === 'darwin'
@@ -70,9 +75,30 @@ export function firefoxUserAgent(): string {
 }
 
 export function userAgentFor(url: string): string {
-  if (isGoogleSignIn(url)) return firefoxUserAgent();
+  if (isGoogleSignIn(url)) return electronUserAgent();
   if (isPinterest(url)) return edgeUserAgent();
   return chromeUserAgent();
+}
+
+/** Client hints that name Google Chrome, matching chromeUserAgent(). */
+export function chromeClientHints(): Record<string, string> {
+  const meta = chromeMetadata();
+  const brands = meta.brands as { brand: string; version: string }[];
+  const full = meta.fullVersionList as { brand: string; version: string }[];
+  const quote = (items: { brand: string; version: string }[]) =>
+    items.map((item) => `"${item.brand}";v="${item.version}"`).join(', ');
+  return {
+    'Sec-CH-UA': quote(brands),
+    'Sec-CH-UA-Mobile': '?0',
+    'Sec-CH-UA-Platform': `"${String(meta.platform)}"`,
+    'Sec-CH-UA-Full-Version': `"${String(meta.fullVersion)}"`,
+    'Sec-CH-UA-Full-Version-List': quote(full),
+    'Sec-CH-UA-Platform-Version': `"${String(meta.platformVersion)}"`,
+    'Sec-CH-UA-Arch': `"${String(meta.architecture)}"`,
+    'Sec-CH-UA-Bitness': '"64"',
+    'Sec-CH-UA-Model': '""',
+    'Sec-CH-UA-WoW64': '?0',
+  };
 }
 
 export function isWebStore(url: string): boolean {
@@ -84,31 +110,14 @@ export function isWebStore(url: string): boolean {
   }
 }
 
-/** Pinterest keeps the Edge token. Google sign-in is presented as Firefox. Every other page stays Chrome. */
+/** Pinterest uses the Edge token. Google sign-in keeps Electron's own agent. */
 export function presentFor(wc: WebContents, url: string): void {
   if (wc.isDestroyed()) return;
   const next = userAgentFor(url);
   if (wc.getUserAgent() !== next) wc.setUserAgent(next);
 }
 
-function firefoxPageSource(): string {
-  const ua = firefoxUserAgent();
-  const platform = process.platform === 'darwin' ? 'MacIntel' : process.platform === 'win32' ? 'Win32' : 'Linux x86_64';
-  return `(() => {
-    const ua = ${JSON.stringify(ua)};
-    const define = (key, get) => {
-      try { Object.defineProperty(Navigator.prototype, key, { get, configurable: true }); } catch (error) {}
-    };
-    define('userAgent', () => ua);
-    define('appVersion', () => ua.slice(8));
-    define('vendor', () => '');
-    define('platform', () => ${JSON.stringify(platform)});
-    define('userAgentData', () => undefined);
-    define('webdriver', () => false);
-  })();`;
-}
-
-/** Make the Google page itself agree with the Firefox user agent before its scripts run. */
+/** Client hints for the Chrome Web Store. Google sign-in does not use these. */
 function chromeMetadata(): Record<string, unknown> {
   const full = /^\d+\.\d+\.\d+\.\d+$/.test(chromeVersion()) ? chromeVersion() : '140.0.7339.80';
   const major = full.split('.')[0] || '140';
@@ -152,23 +161,25 @@ export function releaseIdentity(wc: WebContents): void {
   detachDebugger(wc);
 }
 
+/** A rejected sign-in stores these and then skips straight to the same page. */
+async function clearGoogleRejection(wc: WebContents): Promise<void> {
+  const cookies = await wc.session.cookies.get({ domain: 'google.com' }).catch(() => []);
+  await Promise.all(
+    cookies
+      .filter((cookie) => cookie.name === '__Host-GAPS' || cookie.name === 'OTZ')
+      .map((cookie) => {
+        const host = (cookie.domain || 'accounts.google.com').replace(/^\./, '');
+        const url = `${cookie.secure ? 'https' : 'http'}://${host}${cookie.path || '/'}`;
+        return wc.session.cookies.remove(url, cookie.name).catch(() => undefined);
+      }),
+  );
+}
+
 export async function presentGoogle(wc: WebContents): Promise<void> {
   if (wc.isDestroyed()) return;
   detachDebugger(wc);
-  wc.setUserAgent(firefoxUserAgent());
-  try {
-    if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
-  } catch {
-    return;
-  }
-  const command = wc.debugger
-    .sendCommand('Page.enable')
-    .then(() => {
-      if (wc.isDestroyed() || !wc.debugger.isAttached()) return undefined;
-      return wc.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: firefoxPageSource() });
-    })
-    .catch(() => undefined);
-  await Promise.race([command, new Promise((resolve) => setTimeout(resolve, 1500))]);
+  wc.setUserAgent(electronUserAgent());
+  await clearGoogleRejection(wc);
 }
 
 /**

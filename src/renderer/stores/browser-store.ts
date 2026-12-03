@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { createJSONStorage, persist } from 'zustand/middleware';
+import { createJSONStorage, persist, type PersistStorage, type StorageValue } from 'zustand/middleware';
 import {
   HOME_URL,
   NEW_TAB_URL,
@@ -17,12 +17,48 @@ import {
   type DomainCheckAnchor,
   type SiteInfoAnchor,
   type SitePermission,
+  type PageMenuState,
   type TabMenuState,
   type TabState,
   type WatchlistItem,
   type WorkspaceId,
   type WorkspaceState,
 } from '../../shared/types';
+
+function deferredLocalStorage<S>(): PersistStorage<S> {
+  let timer = 0;
+  let pending: { name: string; value: StorageValue<S> } | null = null;
+  const flush = () => {
+    timer = 0;
+    if (!pending) return;
+    const next = pending;
+    pending = null;
+    localStorage.setItem(next.name, JSON.stringify(next.value));
+  };
+  window.addEventListener('beforeunload', flush);
+  return {
+    getItem: (name) => {
+      const raw = localStorage.getItem(name);
+      if (!raw) return null;
+      try {
+        return JSON.parse(raw) as StorageValue<S>;
+      } catch {
+        return null;
+      }
+    },
+    setItem: (name, value) => {
+      pending = { name, value };
+      if (timer) return;
+      timer = window.setTimeout(flush, 0);
+    },
+    removeItem: (name) => {
+      pending = null;
+      if (timer) window.clearTimeout(timer);
+      timer = 0;
+      localStorage.removeItem(name);
+    },
+  };
+}
 
 function memoryStorage(): Storage {
   const data = new Map<string, string>();
@@ -136,7 +172,11 @@ export interface BrowserStore {
   addressDraft: string;
   showContractActions: boolean;
   tabMenu: TabMenuState | null;
+  pageMenu: PageMenuState | null;
+  downloadReady: boolean;
+  downloadBurst: number;
   extensionsMenu: { x: number; y: number } | null;
+  adblockMenu: { x: number; y: number } | null;
   bookmarkMenu: { x: number; y: number } | null;
   extensionsEpoch: number;
   mutedOrigins: string[];
@@ -182,7 +222,10 @@ export interface BrowserStore {
   setSecondaryTab: (tabId: string | null) => void;
   setSplitRatio: (ratio: number) => void;
   setTabMenu: (menu: TabMenuState | null) => void;
+  setPageMenu: (menu: PageMenuState | null) => void;
+  setDownloadReady: (ready: boolean) => void;
   setExtensionsMenu: (menu: { x: number; y: number } | null) => void;
+  setAdblockMenu: (menu: { x: number; y: number } | null) => void;
   setBookmarkMenu: (menu: { x: number; y: number } | null) => void;
   bumpExtensions: () => void;
   insertTabAfter: (tabId: string, spec?: { url?: string; title?: string; favicon?: string | null }) => TabState | null;
@@ -260,7 +303,11 @@ export const useBrowserStore = create<BrowserStore>()(
       addressDraft: '',
       showContractActions: false,
       tabMenu: null,
+      pageMenu: null,
+      downloadReady: false,
+      downloadBurst: 0,
       extensionsMenu: null,
+      adblockMenu: null,
       bookmarkMenu: null,
       extensionsEpoch: 0,
       mutedOrigins: [],
@@ -290,6 +337,7 @@ export const useBrowserStore = create<BrowserStore>()(
           sidebarWallet: false,
           workspaces: { ...get().workspaces, [id]: { ...ws, tabs } },
           showContractActions: false,
+          omnibox: null,
           addressDraft: tab && !isHomeUrl(tab.url) ? addressBarValue(tab.url) : '',
         });
       },
@@ -316,9 +364,12 @@ export const useBrowserStore = create<BrowserStore>()(
       openBrowserPanel: (browserPanel) =>
         set({
           browserPanel,
+          downloadReady: browserPanel === 'downloads' ? false : get().downloadReady,
           commandPaletteOpen: false,
           tabMenu: null,
+          pageMenu: null,
           extensionsMenu: null,
+          adblockMenu: null,
           bookmarkMenu: null,
           omnibox: null,
           quote: null,
@@ -374,6 +425,7 @@ export const useBrowserStore = create<BrowserStore>()(
             },
             addressDraft: addressBarValue(tab.url),
             showContractActions: false,
+            omnibox: null,
           };
         });
         return tab;
@@ -398,6 +450,7 @@ export const useBrowserStore = create<BrowserStore>()(
               },
             },
             addressDraft: addressBarValue(tab.url),
+            omnibox: null,
           }));
           return tab.id;
         }
@@ -433,6 +486,7 @@ export const useBrowserStore = create<BrowserStore>()(
           addressDraft: addressBarValue(
             nextTabs.find((t) => t.id === nextActive)?.url ?? '',
           ),
+          omnibox: null,
         }));
 
         return nextActive;
@@ -454,6 +508,7 @@ export const useBrowserStore = create<BrowserStore>()(
           },
           addressDraft: addressBarValue(tab?.url ?? ''),
           showContractActions: false,
+          omnibox: null,
         }));
       },
 
@@ -544,22 +599,65 @@ export const useBrowserStore = create<BrowserStore>()(
       setTabMenu: (tabMenu) =>
         set(
           tabMenu
-            ? { tabMenu, commandPaletteOpen: false, browserPanel: null, extensionsMenu: null, bookmarkMenu: null }
+            ? { tabMenu, pageMenu: null, commandPaletteOpen: false, browserPanel: null, extensionsMenu: null, adblockMenu: null, bookmarkMenu: null }
             : { tabMenu: null },
         ),
+      setPageMenu: (pageMenu) =>
+        set(
+          pageMenu
+            ? {
+                pageMenu,
+                tabMenu: null,
+                commandPaletteOpen: false,
+                browserPanel: null,
+                extensionsMenu: null,
+                adblockMenu: null,
+                bookmarkMenu: null,
+                omnibox: null,
+                quote: null,
+                siteInfo: null,
+                domainCheck: null,
+              }
+            : { pageMenu: null },
+        ),
+      setDownloadReady: (downloadReady) =>
+        set((s) => ({
+          downloadReady,
+          downloadBurst: downloadReady ? s.downloadBurst + 1 : s.downloadBurst,
+        })),
       setExtensionsMenu: (extensionsMenu) =>
         set(
           extensionsMenu
             ? {
                 extensionsMenu,
+                adblockMenu: null,
                 commandPaletteOpen: false,
                 browserPanel: null,
                 tabMenu: null,
+                pageMenu: null,
                 bookmarkMenu: null,
                 omnibox: null,
                 quote: null,
               }
             : { extensionsMenu: null },
+        ),
+      setAdblockMenu: (adblockMenu) =>
+        set(
+          adblockMenu
+            ? {
+                adblockMenu,
+                commandPaletteOpen: false,
+                browserPanel: null,
+                tabMenu: null,
+                pageMenu: null,
+                extensionsMenu: null,
+                bookmarkMenu: null,
+                omnibox: null,
+                quote: null,
+                siteInfo: null,
+                domainCheck: null,
+              }
+            : { adblockMenu: null },
         ),
       setBookmarkMenu: (bookmarkMenu) =>
         set(
@@ -569,7 +667,9 @@ export const useBrowserStore = create<BrowserStore>()(
                 commandPaletteOpen: false,
                 browserPanel: null,
                 tabMenu: null,
+                pageMenu: null,
                 extensionsMenu: null,
+                adblockMenu: null,
                 omnibox: null,
                 quote: null,
                 siteInfo: null,
@@ -954,13 +1054,12 @@ export const useBrowserStore = create<BrowserStore>()(
     }),
     {
       name: persistName,
-      storage: createJSONStorage(() =>
+      storage:
         chromePanel || incognitoWindow
-          ? memoryStorage()
+          ? createJSONStorage(() => memoryStorage())
           : freshWindow
-            ? sessionStorage
-            : localStorage,
-      ),
+            ? createJSONStorage(() => sessionStorage)
+            : deferredLocalStorage(),
       partialize: (s) => ({
         workspaces: s.workspaces,
         activeWorkspaceId: s.activeWorkspaceId,
@@ -1079,6 +1178,8 @@ export const useBrowserStore = create<BrowserStore>()(
         } else {
           state.addTab(HOME_URL);
         }
+        const openUrl = windowParams.get('open');
+        if (openUrl && /^https?:\/\//i.test(openUrl)) state.addTab(openUrl);
         const seenSeed = state.bookmarkSeedVersion || (state.bookmarksSeeded ? 1 : 0);
         if (seenSeed < BOOKMARK_SEED_VERSION) {
           const catalog = seenSeed < 1 ? DEFAULT_BOOKMARKS : DEFAULT_BOOKMARKS.slice(4);

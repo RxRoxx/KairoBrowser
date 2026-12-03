@@ -1,5 +1,6 @@
 import {
   BrowserWindow,
+  clipboard,
   dialog,
   session,
   webContents,
@@ -11,14 +12,16 @@ import {
   type WebContents,
 } from 'electron';
 import path from 'node:path';
-import { attachNavigationGuards } from './security';
-import { armWebStore, chromeUserAgent, claimWebStoreNavigation, ensureWebStore, finishWebStore, firefoxUserAgent, injectWebStore, isGoogleSignIn, isWebStore, presentFor, presentGoogle, releaseIdentity, releaseWebStore, userAgentFor } from './webstore';
+import { attachNavigationGuards, getSecureWebPreferences } from './security';
+import { armWebStore, chromeUserAgent, claimWebStoreNavigation, ensureWebStore, finishWebStore, injectWebStore, isGoogleSignIn, isWebStore, presentFor, presentGoogle, releaseIdentity, releaseWebStore, userAgentFor } from './webstore';
 import { raiseChromeOverlay } from './chrome-overlay';
 import { completeExtensionRedirect, raiseExtensionAuth, raiseExtensionPopup } from './extension-popup';
 import { syncExtensionPage } from './extensions';
 import { publishExtensionHost, publishExtensionHostNow } from './extension-host';
 import { noteSidebarPointer, raiseSidebarOverlay } from './sidebar-overlay';
+import { askWhereNext, downloadPath } from './download-path';
 import { IpcChannels } from '../shared/channels';
+import type { PageMenuCommand, PageMenuState } from '../shared/types';
 import {
   paneBounds,
   type ContentBounds,
@@ -35,7 +38,7 @@ const EDGE_PROBE = `(() => {
   window.__kairoBrowserEdge = true;
   let zone = '';
   document.addEventListener('mousemove', (event) => {
-    const next = event.clientX <= 18 ? 'enter' : 'away';
+    const next = event.clientX <= 4 ? 'enter' : 'away';
     if (next === zone) return;
     zone = next;
     console.info('kairobrowser-edge:' + next);
@@ -105,6 +108,74 @@ function pickFavicon(favicons: string[]): string | null {
 }
 
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
+
+const pageTargets = new WeakMap<WebContents, Electron.ContextMenuParams>();
+let pageMenuWebContents: WebContents | null = null;
+
+function showPageMenu(
+  wc: WebContents,
+  params: Electron.ContextMenuParams,
+  parent: BrowserWindow | null,
+  originX: number,
+  originY: number,
+): void {
+  if (!parent || parent.isDestroyed()) return;
+  pageTargets.set(wc, params);
+  pageMenuWebContents = wc;
+  const http = (url: string) => /^https?:\/\//i.test(url);
+  const menu: PageMenuState = {
+    x: originX + params.x,
+    y: originY + params.y,
+    image: params.mediaType === 'image' && Boolean(params.srcURL),
+    link: http(params.linkURL),
+    editable: params.isEditable,
+    selection: Boolean(params.selectionText.trim()) && !params.isEditable,
+    canGoBack: wc.navigationHistory.canGoBack(),
+    canGoForward: wc.navigationHistory.canGoForward(),
+    canCut: params.editFlags.canCut,
+    canCopy: params.editFlags.canCopy,
+    canPaste: params.editFlags.canPaste,
+    canSaveImage: http(params.srcURL),
+  };
+  const [width, height] = parent.getContentSize();
+  menu.x = Math.max(8, Math.min(menu.x, width - 260));
+  menu.y = Math.max(8, Math.min(menu.y, height - 280));
+  parent.webContents.send(IpcChannels.PAGE_MENU, menu);
+}
+
+export function runActivePageMenu(command: PageMenuCommand, openLink: (url: string) => void): void {
+  if (!pageMenuWebContents || pageMenuWebContents.isDestroyed()) return;
+  runPageMenu(pageMenuWebContents, command, openLink);
+}
+
+function runPageMenu(wc: WebContents, command: PageMenuCommand, openLink: (url: string) => void): void {
+  if (wc.isDestroyed()) return;
+  const params = pageTargets.get(wc);
+  const http = (url: string) => /^https?:\/\//i.test(url);
+  if (command === 'back' && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
+  if (command === 'reload') wc.reload();
+  if (command === 'print') wc.print();
+  if (command === 'inspect' && params) wc.inspectElement(params.x, params.y);
+  if (command === 'source') openLink(`view-source:${wc.getURL()}`);
+  if (command === 'save') {
+    const title = (wc.getTitle() || 'page').replace(/[/\\?%*:|"<>]/g, ' ').trim().slice(0, 80) || 'page';
+    void wc.savePage(downloadPath(`${title}.html`), 'HTMLComplete');
+  }
+  if (command === 'cut') wc.cut();
+  if (command === 'copy') wc.copy();
+  if (command === 'paste') wc.paste();
+  if (command === 'copy-selection' && params?.selectionText) clipboard.writeText(params.selectionText);
+  if (!params) return;
+  if (command === 'open-link' && http(params.linkURL)) openLink(params.linkURL);
+  if (command === 'copy-link' && params.linkURL) clipboard.writeText(params.linkURL);
+  if (command === 'open-image' && http(params.srcURL)) openLink(params.srcURL);
+  if (command === 'save-image' && http(params.srcURL)) {
+    askWhereNext(wc);
+    void wc.downloadURL(params.srcURL);
+  }
+  if (command === 'copy-image') wc.copyImageAt(params.x, params.y);
+  if (command === 'copy-image-address' && params.srcURL) clipboard.writeText(params.srcURL);
+}
 const googlePresented = new WeakSet<WebContents>();
 const handedOff = new WeakMap<WebContents, string>();
 
@@ -116,6 +187,9 @@ export class ViewManager {
   private onEdge: EdgeListener | null = null;
   private onDismiss: (() => void) | null = null;
   private attachedIds = new Set<string>();
+  private parkedIds = new Set<string>();
+  private playingIds = new Set<string>();
+  private pageLoading = new Map<string, boolean>();
   constructor(private ses: Session = session.defaultSession) {}
 
   attachWindow(win: BrowserWindow): void {
@@ -204,6 +278,7 @@ export class ViewManager {
           show: true,
           autoHideMenuBar: true,
           backgroundColor: '#ffffff',
+          webPreferences: getSecureWebPreferences(path.join(__dirname, 'guest-preload.cjs'), this.ses),
         },
         createWindow: (options) => {
           const child = new BrowserWindow(options);
@@ -244,7 +319,7 @@ export class ViewManager {
   private prepareAuthWindow(child: BrowserWindow, details: HandlerDetails): void {
     if (child.isDestroyed()) return;
     const wc = child.webContents;
-    wc.setUserAgent(chromeUserAgent());
+    wc.setUserAgent(userAgentFor(details.url));
     let restarted = false;
     const referrer = details.referrer?.url ? details.referrer : undefined;
     wc.on('will-navigate', (event, url) => {
@@ -286,7 +361,7 @@ export class ViewManager {
       if (wc.isDestroyed()) return;
       void wc.loadURL(
         url,
-        referrer?.url ? { userAgent: firefoxUserAgent(), httpReferrer: referrer } : { userAgent: firefoxUserAgent() },
+        referrer?.url ? { userAgent: userAgentFor(url), httpReferrer: referrer } : { userAgent: userAgentFor(url) },
       );
     });
   }
@@ -318,6 +393,7 @@ export class ViewManager {
     const managed = this.views.get(tabId);
     if (!managed) return;
 
+    this.playingIds.delete(tabId);
     this.detach(tabId);
     this.views.delete(tabId);
     try {
@@ -642,7 +718,14 @@ export class ViewManager {
 
   private attach(tabId: string): void {
     const managed = this.views.get(tabId);
-    if (!managed || !this.window || this.attachedIds.has(tabId)) return;
+    if (!managed || !this.window) return;
+    if (this.parkedIds.has(tabId)) {
+      this.parkedIds.delete(tabId);
+      this.attachedIds.add(tabId);
+      if (!managed.view.webContents.isDestroyed()) managed.view.webContents.setBackgroundThrottling(false);
+      return;
+    }
+    if (this.attachedIds.has(tabId)) return;
     this.window.contentView.addChildView(managed.view);
     this.attachedIds.add(tabId);
     if (!managed.view.webContents.isDestroyed()) {
@@ -651,9 +734,34 @@ export class ViewManager {
     }
   }
 
-  private detach(tabId: string): void {
-    if (!this.attachedIds.has(tabId)) return;
+  /** Keep a background tab with media in the window, hidden, so playback is not frozen. */
+  private park(tabId: string): void {
+    const managed = this.views.get(tabId);
+    const win = this.window;
+    if (!managed || !win || win.isDestroyed()) return;
+    if (!this.attachedIds.has(tabId) && !this.parkedIds.has(tabId)) {
+      try {
+        win.contentView.addChildView(managed.view);
+      } catch {
+        return;
+      }
+    }
     this.attachedIds.delete(tabId);
+    this.parkedIds.add(tabId);
+    if (!managed.view.webContents.isDestroyed()) managed.view.webContents.setBackgroundThrottling(false);
+    managed.view.setVisible(false);
+  }
+
+  private detach(tabId: string): void {
+    const attached = this.attachedIds.has(tabId);
+    const parked = this.parkedIds.has(tabId);
+    if (!attached && !parked) return;
+    if (attached && this.playingIds.has(tabId)) {
+      this.park(tabId);
+      return;
+    }
+    this.attachedIds.delete(tabId);
+    this.parkedIds.delete(tabId);
     const managed = this.views.get(tabId);
     const win = this.window;
     if (!managed || !win || win.isDestroyed()) return;
@@ -663,6 +771,7 @@ export class ViewManager {
     } catch {
       // The view is already destroyed while the window is closing.
     }
+    if (!win.webContents.isDestroyed()) win.webContents.invalidate();
   }
 
   private setBounds(tabId: string, bounds: ContentBounds): void {
@@ -689,8 +798,6 @@ export class ViewManager {
       this.onUpdate(this.snapshot(tabId, managed.view));
       publishExtensionHost();
     });
-    wc.on('did-start-loading', emit);
-    wc.on('did-stop-loading', emit);
     wc.on('did-navigate', emit);
     wc.on('did-navigate-in-page', emit);
     const handoff = (event: { preventDefault: () => void }, url: string) => {
@@ -730,9 +837,24 @@ export class ViewManager {
     };
     wc.on('will-navigate', handoff);
     wc.on('will-redirect', handoff);
+    wc.on('media-started-playing', () => {
+      this.playingIds.add(tabId);
+      if (!wc.isDestroyed()) wc.setBackgroundThrottling(false);
+      if (!this.attachedIds.has(tabId)) this.park(tabId);
+      emit();
+    });
+    wc.on('media-paused', () => {
+      this.playingIds.delete(tabId);
+      emit();
+      if (this.parkedIds.has(tabId)) this.detach(tabId);
+    });
     wc.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
       if (!isMainFrame) return;
       if (!isInPlace) {
+        this.playingIds.delete(tabId);
+        if (this.parkedIds.has(tabId)) this.detach(tabId);
+        this.pageLoading.set(tabId, true);
+        emit();
         const managed = this.views.get(tabId);
         if (managed) managed.favicon = null;
       }
@@ -745,14 +867,20 @@ export class ViewManager {
       armWebStore(wc, url);
       if (!isGoogleSignIn(url) && googlePresented.has(wc)) googlePresented.delete(wc);
       releaseWebStore(wc);
+      emit();
     });
     wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
       if (!isMainFrame) return;
       this.notePage(wc, url);
       syncExtensionPage(wc.id, url);
       injectWebStore(wc);
+      emit();
     });
     wc.on('did-fail-load', (_event, _code, _description, validatedURL, isMainFrame) => {
+      if (isMainFrame) {
+        this.pageLoading.set(tabId, false);
+        emit();
+      }
       if (isMainFrame && /^https:\/\/[a-p]{32}\.chromiumapp\.org\b/i.test(validatedURL) && !this.extensionReturns.has(wc.id)) {
         this.extensionReturns.set(wc.id, validatedURL);
         publishExtensionHostNow();
@@ -776,6 +904,8 @@ export class ViewManager {
     };
     wc.on('dom-ready', armEdge);
     wc.on('did-finish-load', () => {
+      this.pageLoading.set(tabId, false);
+      emit();
       armEdge();
       finishWebStore(wc);
       injectWebStore(wc);
@@ -786,12 +916,17 @@ export class ViewManager {
       else if (text.includes('kairobrowser-edge:away')) this.onEdge?.('away');
       else if (text.includes('kairobrowser-dismiss')) this.onDismiss?.();
     });
+    wc.on('context-menu', (event, params) => {
+      event.preventDefault();
+      const origin = view.getBounds();
+      showPageMenu(wc, params, this.window, origin.x, origin.y);
+    });
     wc.on('before-mouse-event', (_event, mouse) => {
       if ((mouse.type === 'mouseMove' || mouse.type === 'mouseDown') && this.window) {
         const origin = view.getBounds();
         noteSidebarPointer(this.window, origin.x + mouse.x);
       }
-      if (mouse.type === 'mouseDown') this.onDismiss?.();
+      if (mouse.type === 'mouseDown' && mouse.button !== 'right') this.onDismiss?.();
     });
 
     wc.on('render-process-gone', () => {
@@ -817,9 +952,10 @@ export class ViewManager {
       url: wc.getURL() || 'about:blank',
       title: wc.getTitle() || 'New Tab',
       favicon: this.views.get(tabId)?.favicon ?? null,
-      isLoading: wc.isLoading(),
+      isLoading: this.pageLoading.get(tabId) === true,
       canGoBack: wc.navigationHistory.canGoBack(),
       canGoForward: wc.navigationHistory.canGoForward(),
+      playing: this.playingIds.has(tabId),
     };
   }
 }

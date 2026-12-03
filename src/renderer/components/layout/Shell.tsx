@@ -10,18 +10,21 @@ import {
   type SidebarAction,
   type SidebarSnapshot,
 } from '../../../shared/types';
-import { chromeDismissGuarded, pickChrome } from '../../services/chrome-sync';
+import { addressTyping, chromeDismissGuarded, pickChrome } from '../../services/chrome-sync';
 import { getApi, isElectron } from '../../services/ipc';
 import { useBrowserStore } from '../../stores/browser-store';
 import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts';
 import { useSidebarPeek } from '../../hooks/useSidebarPeek';
+import { hideGuestPages } from '../../hooks/useViewSync';
 import { focusAddressBar } from '../../services/focus-address';
 import { runTabCommand } from '../../services/tab-actions';
 import { BookmarkMenu } from '../menu/BookmarkGroupPicker';
 import { BookmarksBar } from '../menu/BookmarksBar';
 import { FindBar } from '../menu/FindBar';
+import { AdblockPopup } from '../menu/AdblockPopup';
 import { ExtensionsPopup } from '../menu/ExtensionsPopup';
 import { MenuPanels } from '../menu/MenuPanels';
+import { PageContextMenu } from '../menu/PageContextMenu';
 import { TabContextMenu } from '../menu/TabContextMenu';
 import { isIncognitoWindow } from '../../incognito';
 import { ContentArea } from './ContentArea';
@@ -56,7 +59,9 @@ export function Shell() {
   const omnibox = useBrowserStore((s) => s.omnibox);
   const quote = useBrowserStore((s) => s.quote);
   const tabMenu = useBrowserStore((s) => s.tabMenu);
+  const pageMenu = useBrowserStore((s) => s.pageMenu);
   const extensionsMenu = useBrowserStore((s) => s.extensionsMenu);
+  const adblockMenu = useBrowserStore((s) => s.adblockMenu);
   const bookmarkMenu = useBrowserStore((s) => s.bookmarkMenu);
   const siteInfo = useBrowserStore((s) => s.siteInfo);
   const domainCheck = useBrowserStore((s) => s.domainCheck);
@@ -98,6 +103,7 @@ export function Shell() {
         });
         if (!isShellUrl(tab.url)) {
           homeReturn.set(tab.id, tab.url);
+          hideGuestPages();
         }
         return;
       }
@@ -134,7 +140,8 @@ export function Shell() {
   const handleNewTab = useCallback(
     (url?: string) => {
       const tab = addTab(url);
-      if (!isShellUrl(tab.url)) void getApi().createTab(tab.id, tab.url);
+      if (isShellUrl(tab.url)) hideGuestPages();
+      else void getApi().createTab(tab.id, tab.url);
       setAddressDraft(addressBarValue(tab.url));
       if (isHomeUrl(tab.url)) focusAddressBar();
     },
@@ -179,8 +186,17 @@ export function Shell() {
 
   useEffect(() => {
     if (!electron) return;
+    return getApi().onPageMenu((menu) => {
+      useBrowserStore.getState().setPageMenu(menu);
+    });
+  }, [electron]);
+
+  useEffect(() => {
+    if (!electron) return;
     return getApi().onDownloadUpdated((event) => {
-      useBrowserStore.getState().pushDownload(event);
+      const store = useBrowserStore.getState();
+      store.pushDownload(event);
+      if (event.state === 'completed' && store.browserPanel !== 'downloads') store.setDownloadReady(true);
     });
   }, [electron]);
 
@@ -188,7 +204,7 @@ export function Shell() {
   useEffect(() => {
     if (!electron || !autoHide) return;
     const onMove = (event: MouseEvent) => {
-      if (event.clientX <= 18) {
+      if (event.clientX <= 4) {
         pointerWasPast.current = false;
         open();
         return;
@@ -229,8 +245,16 @@ export function Shell() {
       };
       api.publishSidebarState(snapshot);
     };
+    let sidebarTimer = 0;
+    const publishSoon = () => {
+      if (sidebarTimer) return;
+      sidebarTimer = window.setTimeout(() => {
+        sidebarTimer = 0;
+        publish();
+      }, 0);
+    };
     publish();
-    const unsubStore = useBrowserStore.subscribe(publish);
+    const unsubStore = useBrowserStore.subscribe(publishSoon);
     const unsubAction = api.onSidebarAction((action: SidebarAction) => {
       if (action.type === 'hello') {
         publish();
@@ -251,7 +275,9 @@ export function Shell() {
           commandPaletteOpen: false,
           browserPanel: null,
           extensionsMenu: null,
+          adblockMenu: null,
           tabMenu: null,
+          pageMenu: null,
           omnibox: null,
         });
         return;
@@ -283,6 +309,7 @@ export function Shell() {
       }
     });
     return () => {
+      if (sidebarTimer) window.clearTimeout(sidebarTimer);
       unsubStore();
       unsubAction();
     };
@@ -293,13 +320,19 @@ export function Shell() {
     const api = getApi();
     let last = '';
     let applying = false;
-    const publish = () => {
-      if (applying) return;
+    let publishTimer = 0;
+    const flush = () => {
+      publishTimer = 0;
+      if (applying || addressTyping()) return;
       const snapshot = pickChrome(useBrowserStore.getState());
       const raw = JSON.stringify(snapshot);
       if (raw === last) return;
       last = raw;
       api.publishChromeState(snapshot);
+    };
+    const publish = () => {
+      if (publishTimer) return;
+      publishTimer = window.setTimeout(flush, 0);
     };
     publish();
     const unsubStore = useBrowserStore.subscribe(publish);
@@ -337,6 +370,11 @@ export function Shell() {
       if (action.type === 'set-workspace') setActiveWorkspace(action.id);
       if (action.type === 'tab-command') void runTabCommand(action.tabId, action.command);
       if (action.type === 'close-tab-menu') useBrowserStore.getState().setTabMenu(null);
+      if (action.type === 'close-page-menu') useBrowserStore.getState().setPageMenu(null);
+      if (action.type === 'page-menu-command') {
+        useBrowserStore.getState().setPageMenu(null);
+        void getApi().runPageMenu(action.command);
+      }
       if (action.type === 'close-extensions-menu') useBrowserStore.getState().setExtensionsMenu(null);
       if (action.type === 'close-bookmark-menu') useBrowserStore.getState().setBookmarkMenu(null);
       if (action.type === 'extensions-changed') useBrowserStore.getState().bumpExtensions();
@@ -346,13 +384,15 @@ export function Shell() {
     const unsubDismiss = api.onChromeDismiss(() => {
       if (chromeDismissGuarded()) return;
       const state = useBrowserStore.getState();
-      if (!state.commandPaletteOpen && !state.browserPanel && !state.tabMenu && !state.extensionsMenu && !state.bookmarkMenu && !state.omnibox && !state.quote && !state.siteInfo && !state.domainCheck) return;
+      if (!state.commandPaletteOpen && !state.browserPanel && !state.tabMenu && !state.pageMenu && !state.extensionsMenu && !state.adblockMenu && !state.bookmarkMenu && !state.omnibox && !state.quote && !state.siteInfo && !state.domainCheck) return;
       holdQuote();
       useBrowserStore.setState({
         commandPaletteOpen: false,
         browserPanel: null,
         tabMenu: null,
+        pageMenu: null,
         extensionsMenu: null,
+        adblockMenu: null,
         bookmarkMenu: null,
         omnibox: null,
         quote: null,
@@ -361,6 +401,7 @@ export function Shell() {
       });
     });
     return () => {
+      if (publishTimer) window.clearTimeout(publishTimer);
       holdQuote();
       unsubStore();
       unsubAction();
@@ -373,6 +414,17 @@ export function Shell() {
     const api = getApi();
     const header = document.querySelector('header');
     const y = header ? Math.round(header.getBoundingClientRect().bottom) : 44;
+    if (pageMenu) {
+      void api.placeChromeOverlay({
+        kind: 'show',
+        mode: 'context',
+        width: 280,
+        height: 320,
+        x: pageMenu.x,
+        y: pageMenu.y,
+      });
+      return;
+    }
     if (tabMenu) {
       void api.placeChromeOverlay({
         kind: 'show',
@@ -381,6 +433,17 @@ export function Shell() {
         height: 460,
         x: tabMenu.x,
         y: tabMenu.y,
+      });
+      return;
+    }
+    if (adblockMenu) {
+      void api.placeChromeOverlay({
+        kind: 'show',
+        mode: 'context',
+        width: 300,
+        height: 340,
+        x: adblockMenu.x,
+        y: adblockMenu.y,
       });
       return;
     }
@@ -480,6 +543,7 @@ export function Shell() {
   }, [
     browserPanel,
     electron,
+    adblockMenu,
     extensionsMenu,
     bookmarkMenu,
     menuOpen,
@@ -490,6 +554,7 @@ export function Shell() {
     quote,
     siteInfo,
     tabMenu,
+    pageMenu,
   ]);
 
   useEffect(() => {
@@ -560,6 +625,17 @@ export function Shell() {
         />
       )}
 
+      {!electron && pageMenu && (
+        <PageContextMenu
+          menu={pageMenu}
+          onClose={() => useBrowserStore.getState().setPageMenu(null)}
+          onCommand={(command) => {
+            useBrowserStore.getState().setPageMenu(null);
+            void getApi().runPageMenu(command);
+          }}
+        />
+      )}
+
       {!electron && tabMenu && (
         <TabContextMenu
           tabId={tabMenu.tabId}
@@ -575,6 +651,14 @@ export function Shell() {
           x={bookmarkMenu.x}
           y={bookmarkMenu.y}
           onClose={() => useBrowserStore.getState().setBookmarkMenu(null)}
+        />
+      )}
+
+      {!electron && adblockMenu && (
+        <AdblockPopup
+          x={adblockMenu.x}
+          y={adblockMenu.y}
+          onClose={() => useBrowserStore.getState().setAdblockMenu(null)}
         />
       )}
 

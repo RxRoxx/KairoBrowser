@@ -30,7 +30,7 @@ export function WebPanel({ tab, className }: Props) {
     >
       <div className="flex items-center gap-2 border-b border-line-soft px-3 py-2 text-[11px] text-ink-faint">
         <PanelsTopLeft size={13} className="text-accent" />
-        Pré-visualização web — navegação real completa na app Electron (`npm start`)
+        Web preview — full browsing runs in the Electron app (`npm start`)
       </div>
 
       <div className="flex flex-1 items-center justify-center p-6">
@@ -41,7 +41,7 @@ export function WebPanel({ tab, className }: Props) {
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-ink-faint">
-                Tab ativa
+                Active tab
               </p>
               <h2 className="mt-1 truncate text-[16px] font-semibold text-ink">
                 {tab.title || host}
@@ -53,9 +53,9 @@ export function WebPanel({ tab, className }: Props) {
           </div>
 
           <p className="mt-4 text-[12.5px] leading-relaxed text-ink-soft">
-            O chrome (sidebar, workspaces, command palette, CA Solana) funciona
-            aqui. Sites externos no desktop usam WebContentsView — no browser
-            muitos bloqueiam iframe, por isso o conteúdo abre noutro separador.
+            The chrome (sidebar, workspaces, command palette, Solana CA) works
+            here. Desktop sites use a WebContentsView. This browser preview
+            opens the page in another tab when the site blocks iframes.
           </p>
 
           <div className="mt-4 flex flex-wrap gap-2">
@@ -70,7 +70,7 @@ export function WebPanel({ tab, className }: Props) {
               }}
             >
               <ExternalLink size={14} />
-              Abrir site
+              Open site
             </a>
             {links && (
               <>

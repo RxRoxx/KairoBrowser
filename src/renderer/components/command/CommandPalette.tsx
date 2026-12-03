@@ -59,10 +59,10 @@ export function CommandPalette({ onNavigate, onNewTab, onToggleSplit }: Props) {
         id: 'go',
         label:
           parsed.kind === 'solana'
-            ? `Abrir contrato no Dexscreener`
+            ? `Open contract on Dexscreener`
             : parsed.kind === 'url'
-              ? `Ir para ${parsed.url}`
-              : `Pesquisar “${query.trim()}”`,
+              ? `Go to ${parsed.url}`
+              : `Search “${query.trim()}”`,
         hint: parsed.kind.toUpperCase(),
         icon: Globe2,
         run: () => {
@@ -75,7 +75,7 @@ export function CommandPalette({ onNavigate, onNewTab, onToggleSplit }: Props) {
     list.push(
       {
         id: 'new-tab',
-        label: 'Nova tab',
+        label: 'New tab',
         hint: '⌘T',
         icon: Sparkles,
         run: () => {
@@ -85,7 +85,7 @@ export function CommandPalette({ onNavigate, onNewTab, onToggleSplit }: Props) {
       },
       {
         id: 'split',
-        label: 'Alternar split view',
+        label: 'Toggle split view',
         hint: '⌘\\',
         icon: Columns2,
         run: () => {
@@ -98,7 +98,7 @@ export function CommandPalette({ onNavigate, onNewTab, onToggleSplit }: Props) {
         : [
             {
               id: 'compact',
-              label: 'Alternar modo compacto',
+              label: 'Toggle compact mode',
               hint: '⌘B',
               icon: PanelLeft,
               run: () => {
@@ -126,7 +126,7 @@ export function CommandPalette({ onNavigate, onNewTab, onToggleSplit }: Props) {
       list.push({
         id: `fav-${fav.id}`,
         label: fav.title,
-        hint: 'Favorito',
+        hint: 'Bookmark',
         icon: Star,
         run: () => {
           onNavigate(fav.url);
@@ -152,7 +152,7 @@ export function CommandPalette({ onNavigate, onNewTab, onToggleSplit }: Props) {
       list.push({
         id: `hist-${h.id}`,
         label: h.title,
-        hint: 'Histórico',
+        hint: 'History',
         icon: Clock3,
         run: () => {
           onNavigate(h.url);
@@ -164,7 +164,7 @@ export function CommandPalette({ onNavigate, onNewTab, onToggleSplit }: Props) {
     if (history.length) {
       list.push({
         id: 'clear-history',
-        label: 'Limpar histórico',
+        label: 'Clear history',
         icon: Trash2,
         run: () => {
           clearHistory();
@@ -227,7 +227,7 @@ export function CommandPalette({ onNavigate, onNewTab, onToggleSplit }: Props) {
       <button
         type="button"
         className="absolute inset-0 cursor-default"
-        aria-label="Fechar"
+        aria-label="Close"
         onClick={() => setOpen(false)}
       />
       <div className="relative w-full max-w-xl overflow-hidden rounded-xl border border-line bg-surface-1 shadow-[0_24px_80px_rgba(0,0,0,0.55)]">
@@ -237,7 +237,7 @@ export function CommandPalette({ onNavigate, onNewTab, onToggleSplit }: Props) {
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Comandos, URLs, favoritos, histórico…"
+            placeholder="Commands, URLs, bookmarks, history…"
             className="h-11 w-full bg-transparent text-[13.5px] text-ink outline-none placeholder:text-ink-faint"
           />
           <kbd className="rounded border border-line px-1.5 py-0.5 text-[10px] text-ink-faint">

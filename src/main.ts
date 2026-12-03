@@ -22,6 +22,8 @@ import { ensureDefaultExtensions, loadExtensionsInto, restoreExtensions } from '
 import { installExtensionActions } from './main/extension-actions';
 import { installExtensionHost } from './main/extension-host';
 import { IpcChannels } from './shared/channels';
+import { installAdblock, attachAdblock } from './main/adblock';
+import { installHeaderChain, installRequestChain, installResponseChain, installOriginHook } from './main/origin-hook';
 import { chromeUserAgent } from './main/webstore';
 
 if (started) {
@@ -43,6 +45,42 @@ app.commandLine.appendSwitch(
 );
 app.commandLine.appendSwitch('silent-debugger-extension-api');
 app.commandLine.appendSwitch('class', 'KairoOS');
+
+function externalUrl(argv: string[]): string | undefined {
+  for (const arg of argv) {
+    if (/^https?:\/\//i.test(arg)) return arg;
+  }
+  return undefined;
+}
+
+const launchUrl = externalUrl(process.argv);
+const singleInstance = app.requestSingleInstanceLock();
+const pendingExternal: string[] = [];
+
+function deliverExternal(url: string | undefined): void {
+  const win = BrowserWindow.getAllWindows().find((item) => !item.isDestroyed());
+  if (!win) {
+    if (url) pendingExternal.push(url);
+    return;
+  }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  if (!url) return;
+  const send = () => {
+    if (!win.isDestroyed()) win.webContents.send(IpcChannels.NEW_WINDOW_REQUEST, { url });
+  };
+  if (win.webContents.isLoading()) win.webContents.once('did-finish-load', send);
+  else send();
+}
+
+if (singleInstance) {
+  app.on('second-instance', (_event, argv) => {
+    deliverExternal(externalUrl(argv));
+  });
+} else {
+  app.quit();
+}
 
 const contexts = new Map<number, ViewManager>();
 
@@ -70,6 +108,7 @@ async function openWindow(incognito = false, fresh = false, openUrl?: string): P
     ? session.fromPartition(`incognito-${Date.now()}`)
     : session.defaultSession;
   hardenSession(ses);
+  attachAdblock(ses);
   if (incognito) await loadExtensionsInto(ses);
   const views = new ViewManager(ses);
   const win = createMainWindow({ incognito, fresh, ses, openUrl });
@@ -113,17 +152,28 @@ async function openWindow(incognito = false, fresh = false, openUrl?: string): P
 }
 
 app.whenReady().then(async () => {
+  if (!singleInstance) return;
   // Shared workers ignore the per-page agent and would send "Electron".
   // Axiom's pulse socket then answers 404 and the columns stay empty.
   app.userAgentFallback = chromeUserAgent();
+  installHeaderChain(session.defaultSession);
+  installRequestChain(session.defaultSession);
+  installResponseChain(session.defaultSession);
+  installAdblock();
   installExtensionHost(() => contexts.values());
   installExtensionActions(() => contexts.values());
   registerIpcHandlers(viewsFor, (incognito, openUrl) => {
     void openWindow(incognito, true, openUrl);
   });
   const restoring = restoreExtensions();
-  openWindow(false);
-  void restoring.then(() => ensureDefaultExtensions());
+  await restoring;
+  installOriginHook();
+  session.defaultSession.extensions.on('extension-loaded', (_event, ext) => {
+    if (ext.name === 'ORIGIN') installOriginHook();
+  });
+  await openWindow(false, false, launchUrl);
+  void ensureDefaultExtensions();
+  for (const url of pendingExternal.splice(0)) deliverExternal(url);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) openWindow(false);

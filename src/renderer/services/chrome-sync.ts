@@ -4,6 +4,16 @@ import { useBrowserStore, type BrowserStore } from '../stores/browser-store';
 let mute = false;
 let received = false;
 let chromeGuardUntil = 0;
+let liveAddressDraft: string | null = null;
+
+/** Typing stays out of the saved store. The overlay still needs the current text. */
+export function setLiveAddressDraft(value: string | null): void {
+  liveAddressDraft = value;
+}
+
+export function addressTyping(): boolean {
+  return liveAddressDraft !== null;
+}
 
 /** The click that opens a toolbar panel also asks the window to dismiss it. */
 export function guardChromeDismiss(ms = 500): void {
@@ -27,10 +37,12 @@ export function pickChrome(state: BrowserStore): ChromeSnapshot {
     bookmarkGroups: state.bookmarkGroups,
     history: state.history,
     downloads: state.downloads,
-    addressDraft: state.addressDraft,
+    addressDraft: liveAddressDraft ?? state.addressDraft,
     pageZoom: state.pageZoom,
     tabMenu: state.tabMenu,
+    pageMenu: state.pageMenu,
     extensionsMenu: state.extensionsMenu,
+    adblockMenu: state.adblockMenu,
     bookmarkMenu: state.bookmarkMenu,
     mutedOrigins: state.mutedOrigins,
     omnibox: state.omnibox,

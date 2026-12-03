@@ -28,3 +28,12 @@ export interface ExtensionResult {
   error?: string;
   extension?: BrowserExtension;
 }
+
+export interface AdblockState {
+  enabled: boolean;
+  blocked: number;
+  pageBlocked: number;
+  pageHost: string;
+  skipped: number;
+  ready: boolean;
+}

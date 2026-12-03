@@ -1,4 +1,6 @@
 import { BrowserWindow, ipcMain, shell, type Session, type WebContents } from 'electron';
+import { consumeAskWhere, downloadPath } from './download-path';
+import { runActivePageMenu } from './view-manager';
 import { IpcChannels } from '../shared/channels';
 import { fetchTokenSite } from '../shared/domain-check';
 import { fetchDexDescription } from '../shared/dex-description';
@@ -7,6 +9,7 @@ import type {
   ChromeOverlayPlace,
   ChromeSnapshot,
   PageCommand,
+  PageMenuCommand,
   SessionSnapshot,
   SidebarAction,
   SidebarEdgePhase,
@@ -36,6 +39,7 @@ import {
   setPinNewExtensions,
   updateExtensions,
 } from './extensions';
+import { adblockState, setAdblockEnabled } from './adblock';
 import { loadSession, saveSession } from './session-store';
 import { clearSite, describeSite, setSitePermissions } from './site-info';
 import type { SitePermission } from '../shared/types';
@@ -177,6 +181,10 @@ export function registerIpcHandlers(
   );
 
   ipcMain.handle(IpcChannels.LIST_EXTENSIONS, () => listExtensions());
+  ipcMain.handle(IpcChannels.ADBLOCK_STATE, (_event, pageUrl?: string) =>
+    adblockState(typeof pageUrl === 'string' ? pageUrl : ''),
+  );
+  ipcMain.handle(IpcChannels.ADBLOCK_SET, (_event, enabled: boolean) => setAdblockEnabled(enabled === true));
 
   ipcMain.handle(IpcChannels.INSTALL_EXTENSION, async (event, source: string) => {
     if (typeof source !== 'string') return { ok: false, error: 'Paste a Chrome Web Store link or the extension ID.' };
@@ -237,6 +245,13 @@ export function registerIpcHandlers(
   ipcMain.handle(IpcChannels.INSPECT_EXTENSION, (_event, id: string) => {
     if (typeof id !== 'string') return { ok: false, error: 'Extension not found.' };
     return inspectExtension(id);
+  });
+
+  ipcMain.handle(IpcChannels.PAGE_MENU_ACTION, (event, command: PageMenuCommand) => {
+    runActivePageMenu(command, (url) => {
+      const win = BrowserWindow.fromWebContents(event.sender);
+      if (win && !win.isDestroyed()) win.webContents.send(IpcChannels.NEW_WINDOW_REQUEST, { url });
+    });
   });
 
   ipcMain.handle(IpcChannels.OPEN_WINDOW, (_event, incognito: boolean, openUrl?: string) => {
@@ -372,6 +387,9 @@ export function registerDownloadHandler(
   if (downloadSessions.has(ses)) return;
   downloadSessions.add(ses);
   ses.on('will-download', (_event, item, webContents) => {
+    if (!consumeAskWhere(webContents)) {
+      item.setSavePath(downloadPath(item.getFilename() || 'download'));
+    }
     const id = `${Date.now()}-${item.getFilename()}`;
 
     const emit = (state: 'progressing' | 'completed' | 'cancelled' | 'interrupted') => {

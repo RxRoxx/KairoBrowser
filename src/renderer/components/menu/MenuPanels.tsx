@@ -1,4 +1,4 @@
-import { X } from 'lucide-react';
+import { FolderOpen, X } from 'lucide-react';
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { HOME_URL, isHomeUrl } from '../../../shared/types';
@@ -73,23 +73,7 @@ export function MenuPanels({
                 }))}
             />
           )}
-          {panel === 'downloads' && (
-            <List
-              empty="No downloads yet. Files you save from a page show up here."
-              rows={downloads.map((item) => ({
-                id: item.id,
-                title: item.filename,
-                detail: `${item.state}${
-                  item.totalBytes > 0
-                    ? ` · ${Math.round((item.receivedBytes / item.totalBytes) * 100)}%`
-                    : ''
-                }${item.savePath ? ` · ${item.savePath}` : ''}`,
-                onOpen: item.savePath
-                  ? () => void getApi().openExternal(`show-file:${item.savePath}`)
-                  : undefined,
-              }))}
-            />
-          )}
+          {panel === 'downloads' && <DownloadList items={downloads} />}
           {panel === 'about' && (
             <div className="px-1 py-2 text-[13px] leading-relaxed text-ink-soft">
               <p className="text-[15px] font-medium text-ink">KairoBrowser</p>
@@ -152,6 +136,61 @@ function titleFor(panel: string): string {
     default:
       return '';
   }
+}
+
+function DownloadList({
+  items,
+}: {
+  items: Array<{
+    id: string;
+    filename: string;
+    state: 'progressing' | 'completed' | 'cancelled' | 'interrupted';
+    receivedBytes: number;
+    totalBytes: number;
+    savePath?: string;
+  }>;
+}) {
+  if (!items.length) {
+    return <p className="px-1 py-2 text-[13px] text-ink-faint">No downloads yet. Files you save from a page show up here.</p>;
+  }
+  return (
+    <ul className="flex flex-col gap-1">
+      {items.map((item) => {
+        const known = item.totalBytes > 0;
+        const ratio = known ? Math.min(1, item.receivedBytes / item.totalBytes) : 0;
+        const progressing = item.state === 'progressing';
+        const reveal = () => {
+          if (item.savePath) void getApi().openExternal(`show-file:${item.savePath}`);
+        };
+        return (
+          <li key={item.id} className="flex items-center gap-2 rounded-lg px-2 py-2 hover:bg-surface-3">
+            <button
+              type="button"
+              title={item.savePath ? 'Show in folder' : 'Waiting for a folder'}
+              disabled={!item.savePath}
+              onClick={reveal}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-surface-3 text-ink hover:bg-surface-4 disabled:opacity-40"
+            >
+              <FolderOpen size={15} strokeWidth={1.75} />
+            </button>
+            <div className="min-w-0 flex-1">
+              <span className="block truncate text-[13px]">{item.filename}</span>
+              <span className="mt-1 block h-1 overflow-hidden rounded-full bg-white/10">
+                {progressing && !known ? (
+                  <span className="load-shine block h-full w-1/3 rounded-full" />
+                ) : (
+                  <span
+                    className="block h-full rounded-full bg-accent transition-[width] duration-200"
+                    style={{ width: `${progressing || item.state === 'completed' ? Math.round((item.state === 'completed' ? 1 : ratio) * 100) : 0}%` }}
+                  />
+                )}
+              </span>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 function List({

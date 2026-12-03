@@ -1,12 +1,14 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IpcChannels } from './shared/channels';
 import type { TokenSite } from './shared/domain-check';
-import type { ExtensionCatalog, ExtensionResult } from './shared/extensions';
+import type { AdblockState, ExtensionCatalog, ExtensionResult } from './shared/extensions';
 import type {
   ChromeAction,
   ChromeOverlayPlace,
   ChromeSnapshot,
   DownloadEvent,
+  PageMenuCommand,
+  PageMenuState,
   SitePermission,
   SiteSecurity,
   PageCommand,
@@ -51,6 +53,8 @@ export interface KairoBrowserApi {
   clearSiteData: (origin: string) => Promise<void>;
   setSitePermissions: (list: Array<SitePermission & { origin: string }>) => Promise<void>;
   listExtensions: () => Promise<ExtensionCatalog>;
+  adblockState: (pageUrl?: string) => Promise<AdblockState>;
+  setAdblockEnabled: (enabled: boolean) => Promise<AdblockState>;
   installExtension: (source: string) => Promise<ExtensionResult>;
   loadUnpackedExtension: () => Promise<ExtensionResult>;
   removeExtension: (id: string) => Promise<ExtensionResult>;
@@ -76,6 +80,8 @@ export interface KairoBrowserApi {
   onTabUpdated: (cb: (event: TabNavigationEvent) => void) => () => void;
   onDownloadUpdated: (cb: (event: DownloadEvent) => void) => () => void;
   onNewWindowRequest: (cb: (url: string) => void) => () => void;
+  onPageMenu: (cb: (menu: PageMenuState) => void) => () => void;
+  runPageMenu: (command: PageMenuCommand) => Promise<void>;
   onExtensionCloseTab: (cb: (tabId: string) => void) => () => void;
   platform: NodeJS.Platform;
 }
@@ -119,6 +125,8 @@ const api: KairoBrowserApi = {
   clearSiteData: (origin) => ipcRenderer.invoke(IpcChannels.CLEAR_SITE_DATA, origin),
   setSitePermissions: (list) => ipcRenderer.invoke(IpcChannels.SET_SITE_PERMISSIONS, list),
   listExtensions: () => ipcRenderer.invoke(IpcChannels.LIST_EXTENSIONS),
+  adblockState: (pageUrl) => ipcRenderer.invoke(IpcChannels.ADBLOCK_STATE, pageUrl),
+  setAdblockEnabled: (enabled) => ipcRenderer.invoke(IpcChannels.ADBLOCK_SET, enabled),
   installExtension: (source) => ipcRenderer.invoke(IpcChannels.INSTALL_EXTENSION, source),
   loadUnpackedExtension: () => ipcRenderer.invoke(IpcChannels.LOAD_UNPACKED_EXTENSION),
   removeExtension: (id) => ipcRenderer.invoke(IpcChannels.REMOVE_EXTENSION, id),
@@ -193,6 +201,14 @@ const api: KairoBrowserApi = {
     return () =>
       ipcRenderer.removeListener(IpcChannels.NEW_WINDOW_REQUEST, handler);
   },
+
+  onPageMenu: (cb) => {
+    const handler = (_: IpcRendererEvent, menu: PageMenuState) => cb(menu);
+    ipcRenderer.on(IpcChannels.PAGE_MENU, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.PAGE_MENU, handler);
+  },
+
+  runPageMenu: (command) => ipcRenderer.invoke(IpcChannels.PAGE_MENU_ACTION, command),
 
   onExtensionCloseTab: (cb) => {
     const handler = (_: IpcRendererEvent, tabId: string) => cb(tabId);

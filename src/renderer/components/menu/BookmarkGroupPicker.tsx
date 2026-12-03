@@ -43,7 +43,7 @@ export function BookmarkGroupPicker({ onDone }: { onDone?: () => void }) {
         ) : (
           <Star size={15} className="shrink-0 text-ink-soft" strokeWidth={1.75} />
         )}
-        <span className="min-w-0 flex-1 truncate">Favorito</span>
+        <span className="min-w-0 flex-1 truncate">Bookmark</span>
       </button>
       {groups.map((group) => (
         <button

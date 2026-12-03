@@ -3,7 +3,7 @@ import { IpcChannels } from './shared/channels';
 import type { ExtensionCatalog } from './shared/extensions';
 import type { SidebarEdgePhase } from './shared/types';
 
-const EDGE_PX = 40;
+const EDGE_PX = 4;
 const CLEAR_PX = 280;
 
 let zone: 'edge' | 'band' | 'page' | null = null;

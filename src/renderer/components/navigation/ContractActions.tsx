@@ -13,17 +13,17 @@ export function ContractActions({ address, onOpen }: Props) {
 
   const actions = [
     {
-      label: 'Abrir no Dexscreener',
+      label: 'Open in Dexscreener',
       url: links.dexscreener,
       icon: ScanSearch,
     },
     {
-      label: 'Abrir no Jupiter',
+      label: 'Open in Jupiter',
       url: links.jupiter,
       icon: Waypoints,
     },
     {
-      label: 'Abrir no Solscan',
+      label: 'Open in Solscan',
       url: links.solscan,
       icon: ExternalLink,
     },
@@ -33,7 +33,7 @@ export function ContractActions({ address, onOpen }: Props) {
     <div className="absolute left-0 right-0 top-[calc(100%+4px)] z-40 overflow-hidden rounded-lg border border-line bg-surface-2 shadow-[0_12px_40px_rgba(0,0,0,0.45)]">
       <div className="border-b border-line-soft px-3 py-2">
         <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-ink-faint">
-          Contrato Solana
+          Solana contract
         </p>
         <p className="mt-0.5 truncate font-mono text-[12px] text-accent">
           {address}
@@ -57,7 +57,7 @@ export function ContractActions({ address, onOpen }: Props) {
           onClick={() => addWatchlist(address)}
         >
           <Star size={14} className="text-warn" strokeWidth={1.75} />
-          Adicionar à watchlist
+          Add to watchlist
         </button>
       </div>
     </div>
