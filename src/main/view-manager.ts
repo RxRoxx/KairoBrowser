@@ -2,6 +2,7 @@ import {
   BrowserWindow,
   clipboard,
   dialog,
+  ipcMain,
   session,
   webContents,
   WebContentsView,
@@ -190,7 +191,28 @@ export class ViewManager {
   private parkedIds = new Set<string>();
   private playingIds = new Set<string>();
   private pageLoading = new Map<string, boolean>();
-  constructor(private ses: Session = session.defaultSession) {}
+  constructor(private ses: Session = session.defaultSession) {
+    ipcMain.on(IpcChannels.GUEST_MEDIA, (event, live: unknown) => {
+      const tabId = this.tabIdForWebContents(event.sender);
+      if (!tabId) return;
+      if (live === true) {
+        this.playingIds.add(tabId);
+        if (!event.sender.isDestroyed()) event.sender.setBackgroundThrottling(false);
+        if (!this.attachedIds.has(tabId)) this.park(tabId);
+      } else {
+        this.playingIds.delete(tabId);
+        if (this.parkedIds.has(tabId)) this.detach(tabId);
+      }
+      this.emitUpdate(tabId);
+    });
+  }
+
+  private tabIdForWebContents(contents: WebContents): string | null {
+    for (const [tabId, managed] of this.views) {
+      if (managed.view.webContents === contents) return tabId;
+    }
+    return null;
+  }
 
   attachWindow(win: BrowserWindow): void {
     this.window = win;
@@ -838,8 +860,9 @@ export class ViewManager {
     wc.on('will-navigate', handoff);
     wc.on('will-redirect', handoff);
     wc.on('media-started-playing', () => {
+      if (wc.isDestroyed() || !wc.isCurrentlyAudible()) return;
       this.playingIds.add(tabId);
-      if (!wc.isDestroyed()) wc.setBackgroundThrottling(false);
+      wc.setBackgroundThrottling(false);
       if (!this.attachedIds.has(tabId)) this.park(tabId);
       emit();
     });

@@ -24,7 +24,13 @@ import {
   useTheme,
 } from '../../theme';
 
-export const HomePage = memo(function HomePage({ onNavigate }: { onNavigate?: (url: string) => void }) {
+export const HomePage = memo(function HomePage({
+  onNavigate,
+  showArtwork = true,
+}: {
+  onNavigate?: (url: string) => void;
+  showArtwork?: boolean;
+}) {
   const inputRef = useRef<HTMLInputElement>(null);
   const shownUrl = useRef<string | null>(null);
   const userChanged = useRef(false);
@@ -158,7 +164,7 @@ export const HomePage = memo(function HomePage({ onNavigate }: { onNavigate?: (u
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#111113]">
-      {bg && (
+      {showArtwork && bg && (
         <img
           src={bg}
           alt=""

@@ -76,6 +76,34 @@ window.addEventListener('message', (event) => {
   window.setTimeout(() => storeJobs.delete(requestId), 30_000);
 });
 
+function mediaLive(): boolean {
+  const nodes = document.querySelectorAll('video, audio');
+  for (const node of nodes) {
+    if (!(node instanceof HTMLMediaElement)) continue;
+    if (!node.paused && !node.ended && node.currentTime > 0.2) return true;
+  }
+  return false;
+}
+
+let mediaReported = false;
+function reportMedia(): void {
+  const live = mediaLive();
+  if (live === mediaReported) return;
+  mediaReported = live;
+  ipcRenderer.send(IpcChannels.GUEST_MEDIA, live);
+}
+
+document.addEventListener(
+  'play',
+  () => {
+    reportMedia();
+    window.setTimeout(reportMedia, 500);
+  },
+  true,
+);
+document.addEventListener('pause', () => reportMedia(), true);
+document.addEventListener('ended', () => reportMedia(), true);
+
 document.addEventListener(
   'mousemove',
   (event) => {

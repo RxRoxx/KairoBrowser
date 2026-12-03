@@ -35,7 +35,7 @@ function stateFile(): string {
 }
 
 function cacheFile(): string {
-  return path.join(app.getPath('userData'), 'kairo-adblock.bin');
+  return path.join(app.getPath('userData'), 'kairo-adblock-ads.bin');
 }
 
 function readState(): void {
@@ -212,7 +212,7 @@ export function attachAdblock(ses: Session): void {
 
 async function loadEngine(): Promise<void> {
   const fetchImpl: typeof fetch = (input, init) => globalThis.fetch(input, init);
-  const engine = await ElectronBlocker.fromPrebuiltAdsAndTracking(fetchImpl, {
+  const engine = await ElectronBlocker.fromPrebuiltAdsOnly(fetchImpl, {
     path: cacheFile(),
     read: async (file) => fs.readFileSync(file),
     write: async (file, buffer) => {
@@ -235,14 +235,10 @@ export function installAdblock(): void {
       return blocker.onInjectCosmeticFilters(event, url, msg as Parameters<ElectronBlocker['onInjectCosmeticFilters']>[2]);
     });
     ipcMain.removeHandler('@ghostery/adblocker/is-mutation-observer-enabled');
-    ipcMain.handle('@ghostery/adblocker/is-mutation-observer-enabled', (event) => {
-      if (!enabled || !blocker) return false;
-      try {
-        if (isYouTube(event.sender.getURL()) || isX(event.sender.getURL())) return false;
-      } catch {
-        return enabled;
-      }
-      return true;
+    ipcMain.handle('@ghostery/adblocker/is-mutation-observer-enabled', () => {
+      // A live observer rescans the whole page on every DOM change and pins a
+      // tab's process. Cosmetics still apply once, when the page loads.
+      return false;
     });
     app.on('before-quit', () => writeState());
     ipcMain.on(IpcChannels.ADBLOCK_SKIPPED, (_event, pageUrl: unknown) => {

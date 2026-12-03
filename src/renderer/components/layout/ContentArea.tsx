@@ -151,7 +151,7 @@ export function ContentArea({
         className={split ? 'hidden' : 'absolute z-10'}
         style={{ left: 0, top: 0, ...zoomFill(pageZoom, host.width || bounds.width, host.height || bounds.height) }}
       >
-        <HomePage onNavigate={onNavigate} />
+        <HomePage onNavigate={onNavigate} showArtwork={homeFull} />
       </div>
       {shellPanes.map((side) => {
         const rect = paneBounds(host, side, ws.splitRatio);

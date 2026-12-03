@@ -49,25 +49,22 @@ export function useViewSync(bounds: ContentBounds) {
   const ws = workspaces[activeWorkspaceId];
   const electron = isElectron();
 
-  // A tab that just left the screen stays loaded for a short while, then its
-  // process is dropped. The tab, its address and its title stay in the bar.
+  // A tab that leaves the screen drops its process immediately. Video and audio
+  // that are still playing stay loaded. The tab, address and title stay in the bar.
   useEffect(() => {
     if (!electron) return;
     const next: string[] = [];
     if (ws.activeTabId) next.push(ws.activeTabId);
     if (ws.splitEnabled && ws.secondaryTabId) next.push(ws.secondaryTabId);
-    const until = Date.now() + 30_000;
-    let arm = false;
+    let left = false;
     for (const id of showing.current) {
       if (!next.includes(id)) {
-        warmUntil.current.set(id, until);
-        arm = true;
+        warmUntil.current.set(id, 0);
+        left = true;
       }
     }
     showing.current = next;
-    if (!arm) return;
-    const timer = window.setTimeout(() => setSweep((value) => value + 1), 30_000);
-    return () => window.clearTimeout(timer);
+    if (left) setSweep((value) => value + 1);
   }, [electron, ws.activeTabId, ws.secondaryTabId, ws.splitEnabled]);
 
   // Create / destroy WebContentsViews to match store tabs

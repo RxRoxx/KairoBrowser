@@ -45,6 +45,7 @@ export const IpcChannels = {
   SET_CHROME_HOLD: 'kairobrowser:set-chrome-hold',
 
   // Guest / overlay → Main → Shell
+  GUEST_MEDIA: 'kairobrowser:guest-media',
   SIDEBAR_EDGE: 'kairobrowser:sidebar-edge',
   SIDEBAR_STATE: 'kairobrowser:sidebar-state',
   SIDEBAR_ACTION: 'kairobrowser:sidebar-action',

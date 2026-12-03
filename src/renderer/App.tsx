@@ -1,6 +1,4 @@
 import { lazy, Suspense } from 'react';
-import { ChromeOverlay } from './components/menu/ChromeOverlay';
-import { SidebarPanel } from './components/layout/SidebarPanel';
 import './theme';
 
 const Shell = lazy(() =>
@@ -8,14 +6,20 @@ const Shell = lazy(() =>
     default: module.Shell,
   })),
 );
+const SidebarPanel = lazy(() =>
+  import('./components/layout/SidebarPanel').then((module) => ({
+    default: module.SidebarPanel,
+  })),
+);
+const ChromeOverlay = lazy(() =>
+  import('./components/menu/ChromeOverlay').then((module) => ({
+    default: module.ChromeOverlay,
+  })),
+);
 
 export function App() {
   const panel = new URLSearchParams(window.location.search).get('panel');
-  if (panel === 'sidebar') return <SidebarPanel />;
-  if (panel === 'chrome') return <ChromeOverlay />;
-  return (
-    <Suspense fallback={null}>
-      <Shell />
-    </Suspense>
-  );
+  const view =
+    panel === 'sidebar' ? <SidebarPanel /> : panel === 'chrome' ? <ChromeOverlay /> : <Shell />;
+  return <Suspense fallback={null}>{view}</Suspense>;
 }

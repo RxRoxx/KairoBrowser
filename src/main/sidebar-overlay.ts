@@ -239,7 +239,7 @@ export function startSidebarEdgeWatch(
     const win = getWindow();
     if (!win || win.isDestroyed() || !win.isFocused()) return;
     const overlay = overlays.get(win.id);
-    if (!overlay) return;
+    if (!overlay?.shown) return;
     // Only close once the pointer has actually left the window. On Wayland the
     // reported point often sticks to the left edge and was reopening the sidebar.
     const cursor = screen.getCursorScreenPoint();
@@ -249,6 +249,6 @@ export function startSidebarEdgeWatch(
     const y = cursor.y - bounds.y;
     const outside = x < -8 || y < -8 || x > bounds.width + 8 || y > bounds.height + 8;
     if (outside && overlay.shown) applyHot(overlay, false);
-  }, 32);
+  }, 100);
   return () => clearInterval(timer);
 }

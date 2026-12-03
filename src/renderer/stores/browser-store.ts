@@ -256,6 +256,19 @@ export interface BrowserStore {
 const windowParams =
   typeof window === 'undefined' ? new URLSearchParams() : new URLSearchParams(window.location.search);
 const chromePanel = windowParams.get('panel') === 'chrome';
+
+function slimFavicon(icon: string | null | undefined): string | null {
+  if (!icon || icon.length > 2048 || icon.startsWith('data:')) return null;
+  return icon;
+}
+
+function slimHistory(entries: HistoryEntry[]): HistoryEntry[] {
+  const next = entries.length > 120 ? entries.slice(0, 120) : entries;
+  if (!next.some((entry) => entry.favicon && (entry.favicon.length > 2048 || entry.favicon.startsWith('data:')))) {
+    return next;
+  }
+  return next.map((entry) => ({ ...entry, favicon: slimFavicon(entry.favicon) }));
+}
 const incognitoWindow = windowParams.get('incognito') === '1';
 const freshWindow = windowParams.get('fresh') === '1';
 const PERSIST_KEY = 'kairobrowser-browser-v4';
@@ -999,10 +1012,10 @@ export const useBrowserStore = create<BrowserStore>()(
             visitedAt: Date.now(),
             workspaceId: get().activeWorkspaceId,
             visits: (previous?.visits ?? (previous ? 1 : 0)) + 1,
-            favicon: favicon || previous?.favicon || null,
+            favicon: slimFavicon(favicon || previous?.favicon),
           };
           return {
-            history: [entry, ...s.history.filter((item) => item.url !== url)].slice(0, 300),
+            history: [entry, ...s.history.filter((item) => item.url !== url)].slice(0, 120),
           };
         });
       },
@@ -1077,7 +1090,7 @@ export const useBrowserStore = create<BrowserStore>()(
         bookmarkGroups: s.bookmarkGroups,
         bookmarksSeeded: s.bookmarksSeeded,
         bookmarkSeedVersion: s.bookmarkSeedVersion,
-        history: s.history,
+        history: slimHistory(s.history),
         watchlist: s.watchlist,
       }),
       onRehydrateStorage: () => (state) => {
