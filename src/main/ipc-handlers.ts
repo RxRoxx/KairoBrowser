@@ -254,6 +254,25 @@ export function registerIpcHandlers(
     });
   });
 
+  ipcMain.handle(IpcChannels.MOVE_TAB, (event, payload: { url?: string; title?: string }) => {
+    const from = BrowserWindow.fromWebContents(event.sender);
+    const url = typeof payload?.url === 'string' ? payload.url : '';
+    if (!from || from.isDestroyed() || !url) return false;
+    const fromIncognito = from.webContents.getURL().includes('incognito=1');
+    const target = BrowserWindow.getAllWindows().find((win) => {
+      if (win.isDestroyed() || win.id === from.id) return false;
+      return win.webContents.getURL().includes('incognito=1') === fromIncognito;
+    });
+    if (!target) return false;
+    target.webContents.send(IpcChannels.TAB_MOVED, {
+      url,
+      title: typeof payload?.title === 'string' ? payload.title : '',
+    });
+    if (target.isMinimized()) target.restore();
+    target.focus();
+    return true;
+  });
+
   ipcMain.handle(IpcChannels.OPEN_WINDOW, (_event, incognito: boolean, openUrl?: string) => {
     const url =
       typeof openUrl === 'string' && /^https?:\/\//i.test(openUrl) ? openUrl : undefined;
@@ -276,7 +295,7 @@ export function registerIpcHandlers(
     if (command.action === 'zoom-reset') return views.zoom(tabId, 'reset');
     if (command.action === 'zoom-get') return views.zoomFactor(tabId);
     if (command.action === 'find') {
-      if (!views.find(tabId, command.text ?? '')) {
+      if (!views.find(tabId, command.text ?? '', { findNext: command.findNext, forward: command.forward })) {
         const text = command.text ?? '';
         if (text) await shellPage.executeJavaScript(`window.find(${JSON.stringify(text)})`);
         else await shellPage.executeJavaScript('window.getSelection()?.removeAllRanges()');

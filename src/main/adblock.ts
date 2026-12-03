@@ -157,18 +157,15 @@ export function attachAdblock(ses: Session): void {
   installRequestChain(ses);
   installResponseChain(ses);
   try {
-    ses.registerPreloadScript({
-      type: 'frame',
-      id: 'kairo-adblock',
-      filePath: resourceFile('kairo-adblock-preload.cjs'),
-    });
+    // Network blocking stays in this process. The cosmetic script used to load
+    // inside every tab and rescan the page, which is where the per-tab RAM went.
     ses.registerPreloadScript({
       type: 'frame',
       id: 'kairo-youtube-skip',
       filePath: resourceFile('kairo-youtube-skip.cjs'),
     });
   } catch {
-    // The cosmetic script is already registered for this session.
+    // The skip script is already registered for this session.
   }
   ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, callback) => {
     if (!enabled || exempt(details.url)) {

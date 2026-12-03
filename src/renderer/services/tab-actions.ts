@@ -114,6 +114,11 @@ export async function runTabCommand(tabId: string, command: TabMenuCommand): Pro
     }
     return;
   }
+  if (command === 'move-other') {
+    const moved = await getApi().moveTabToWindow({ url: tab.url, title: tab.title });
+    if (moved) store.closeTab(tabId);
+    return;
+  }
   if (command === 'move-window') {
     const url = isHomeUrl(tab.url) ? undefined : tab.url;
     await getApi().openWindow(isIncognitoWindow(), url);

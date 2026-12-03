@@ -43,31 +43,12 @@ export function useViewSync(bounds: ContentBounds) {
 
   const knownTabs = useRef(new Set<string>());
   const playing = useRef(new Set<string>());
-  const warmUntil = useRef(new Map<string, number>());
-  const showing = useRef<string[]>([]);
   const [sweep, setSweep] = useState(0);
   const ws = workspaces[activeWorkspaceId];
   const electron = isElectron();
 
-  // A tab that leaves the screen drops its process immediately. Video and audio
-  // that are still playing stay loaded. The tab, address and title stay in the bar.
-  useEffect(() => {
-    if (!electron) return;
-    const next: string[] = [];
-    if (ws.activeTabId) next.push(ws.activeTabId);
-    if (ws.splitEnabled && ws.secondaryTabId) next.push(ws.secondaryTabId);
-    let left = false;
-    for (const id of showing.current) {
-      if (!next.includes(id)) {
-        warmUntil.current.set(id, 0);
-        left = true;
-      }
-    }
-    showing.current = next;
-    if (left) setSweep((value) => value + 1);
-  }, [electron, ws.activeTabId, ws.secondaryTabId, ws.splitEnabled]);
-
-  // Create / destroy WebContentsViews to match store tabs
+  // Pages stay loaded when you leave them. Dropping the process would reload
+  // the site on the way back.
   useEffect(() => {
     if (!electron) return;
     const api = getApi();
@@ -77,26 +58,16 @@ export function useViewSync(bounds: ContentBounds) {
     const activeWs = state.workspaces[activeId];
     if (activeWs.activeTabId) visible.add(activeWs.activeTabId);
     if (activeWs.splitEnabled && activeWs.secondaryTabId) visible.add(activeWs.secondaryTabId);
-    const now = Date.now();
     let changed = false;
     const nextWorkspaces = { ...state.workspaces };
     for (const id of Object.keys(nextWorkspaces) as Array<keyof typeof nextWorkspaces>) {
       const workspace = nextWorkspaces[id];
       let local = false;
       const tabs = workspace.tabs.map((tab) => {
-        if (playing.current.has(tab.id)) {
-          if (!tab.hibernated) return tab;
-          local = true;
-          changed = true;
-          return { ...tab, hibernated: false };
-        }
-        if (tab.hibernated || tab.pinned || isShellUrl(tab.url)) return tab;
-        const onScreen = id === activeId && visible.has(tab.id);
-        const warm = (warmUntil.current.get(tab.id) ?? 0) > now;
-        if (onScreen || warm) return tab;
+        if (!playing.current.has(tab.id) || !tab.hibernated) return tab;
         local = true;
         changed = true;
-        return { ...tab, hibernated: true };
+        return { ...tab, hibernated: false };
       });
       if (local) nextWorkspaces[id] = { ...workspace, tabs };
     }
@@ -105,7 +76,9 @@ export function useViewSync(bounds: ContentBounds) {
     const live = useBrowserStore.getState();
     const allTabIds = new Set<string>();
 
-    for (const workspace of Object.values(live.workspaces)) {
+    for (const [id, workspace] of Object.entries(live.workspaces) as Array<
+      [keyof typeof live.workspaces, (typeof live.workspaces)[keyof typeof live.workspaces]]
+    >) {
       for (const tab of workspace.tabs) {
         allTabIds.add(tab.id);
         if (tab.hibernated || isShellUrl(tab.url)) {
@@ -115,7 +88,9 @@ export function useViewSync(bounds: ContentBounds) {
           }
           continue;
         }
+        const onScreen = id === live.activeWorkspaceId && visible.has(tab.id);
         if (!knownTabs.current.has(tab.id)) {
+          if (!onScreen) continue;
           knownTabs.current.add(tab.id);
           const muted = tabIsMuted(tab, live.mutedOrigins);
           void api.createTab(tab.id, tab.url).then(() => {

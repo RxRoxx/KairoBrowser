@@ -114,7 +114,6 @@ export function ContentArea({
     height: bounds.height,
   };
   const split = Boolean(ws.splitEnabled && secondary);
-  const homeFull = !split && primaryShell && isHomeUrl(primary?.url);
   const shellPanes: Array<'full' | 'left' | 'right'> = [];
   if (split) {
     if (primaryShell) shellPanes.push('left');
@@ -151,7 +150,7 @@ export function ContentArea({
         className={split ? 'hidden' : 'absolute z-10'}
         style={{ left: 0, top: 0, ...zoomFill(pageZoom, host.width || bounds.width, host.height || bounds.height) }}
       >
-        <HomePage onNavigate={onNavigate} showArtwork={homeFull} />
+        <HomePage onNavigate={onNavigate} showArtwork />
       </div>
       {shellPanes.map((side) => {
         const rect = paneBounds(host, side, ws.splitRatio);

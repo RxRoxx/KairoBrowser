@@ -1,6 +1,7 @@
 import { FolderOpen, X } from 'lucide-react';
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
+import { SHORTCUTS } from '../../../shared/shortcuts';
 import { HOME_URL, isHomeUrl } from '../../../shared/types';
 import { getApi } from '../../services/ipc';
 import { useBrowserStore } from '../../stores/browser-store';
@@ -85,12 +86,12 @@ export function MenuPanels({
             </div>
           )}
           {panel === 'settings' && (
-            <div className="flex flex-col gap-2 px-1 py-1 text-[13px]">
+            <div className="flex flex-col gap-3 px-1 py-1 text-[13px]">
               <p className="text-ink-soft">Search engine: DuckDuckGo</p>
               <p className="text-ink-soft">New tabs open the KairoBrowser home page.</p>
               <button
                 type="button"
-                className="mt-2 h-9 rounded-lg bg-surface-3 text-ink hover:bg-surface-4"
+                className="h-9 rounded-lg bg-surface-3 text-ink hover:bg-surface-4"
                 onClick={() => {
                   setCustomizeOpen(true);
                   onNavigate(HOME_URL);
@@ -99,6 +100,7 @@ export function MenuPanels({
               >
                 Customize appearance
               </button>
+              <ShortcutList />
             </div>
           )}
           {panel === 'clear-data' && <ClearData onDone={close} />}
@@ -114,6 +116,31 @@ export function MenuPanels({
       {card}
     </div>,
     document.body,
+  );
+}
+
+function ShortcutList() {
+  const groups: string[] = [];
+  for (const row of SHORTCUTS) {
+    if (!groups.includes(row.group)) groups.push(row.group);
+  }
+  return (
+    <div className="mt-1 border-t border-line-soft pt-3">
+      <h3 className="px-1 text-[13px] font-medium text-ink">Keyboard shortcuts</h3>
+      {groups.map((group) => (
+        <section key={group} className="mt-3">
+          <h4 className="px-1 text-[11px] font-medium uppercase tracking-wide text-ink-faint">{group}</h4>
+          <ul className="mt-1">
+            {SHORTCUTS.filter((row) => row.group === group).map((row) => (
+              <li key={row.id} className="flex h-8 items-center justify-between gap-3 px-1">
+                <span className="truncate text-ink">{row.label}</span>
+                <span className="shrink-0 text-[12px] text-ink-soft">{row.keys}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
   );
 }
 

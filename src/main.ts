@@ -25,6 +25,7 @@ import { IpcChannels } from './shared/channels';
 import { installAdblock, attachAdblock } from './main/adblock';
 import { installHeaderChain, installRequestChain, installResponseChain, installOriginHook } from './main/origin-hook';
 import { chromeUserAgent } from './main/webstore';
+import { installShortcutRelay } from './main/shortcuts';
 
 if (started) {
   app.quit();
@@ -37,11 +38,18 @@ app.setPath(
   !fs.existsSync(nextProfile) && fs.existsSync(previousProfile) ? previousProfile : nextProfile,
 );
 app.setName('KairoOS');
+installShortcutRelay();
 process.title = 'KairoOS';
 
 app.commandLine.appendSwitch(
   'disable-features',
   'SpareRendererForSitePerProcess,BackForwardCache',
+);
+// Background tabs keep their page. Timers and rendering sleep, and the
+// site is still there when you come back.
+app.commandLine.appendSwitch(
+  'enable-features',
+  'IntensiveWakeUpThrottling,QuickIntensiveWakeUpThrottlingAfterLoading',
 );
 app.commandLine.appendSwitch('silent-debugger-extension-api');
 app.commandLine.appendSwitch('class', 'KairoOS');

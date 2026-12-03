@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IpcChannels } from './shared/channels';
+import type { ShortcutId } from './shared/shortcuts';
 import type { TokenSite } from './shared/domain-check';
 import type { AdblockState, ExtensionCatalog, ExtensionResult } from './shared/extensions';
 import type {
@@ -83,6 +84,9 @@ export interface KairoBrowserApi {
   onPageMenu: (cb: (menu: PageMenuState) => void) => () => void;
   runPageMenu: (command: PageMenuCommand) => Promise<void>;
   onExtensionCloseTab: (cb: (tabId: string) => void) => () => void;
+  onShortcut: (cb: (id: ShortcutId) => void) => () => void;
+  moveTabToWindow: (payload: { url: string; title: string }) => Promise<boolean>;
+  onTabMoved: (cb: (payload: { url: string; title: string }) => void) => () => void;
   platform: NodeJS.Platform;
 }
 
@@ -214,6 +218,20 @@ const api: KairoBrowserApi = {
     const handler = (_: IpcRendererEvent, tabId: string) => cb(tabId);
     ipcRenderer.on(IpcChannels.EXTENSION_CLOSE_TAB, handler);
     return () => ipcRenderer.removeListener(IpcChannels.EXTENSION_CLOSE_TAB, handler);
+  },
+
+  onShortcut: (cb) => {
+    const handler = (_: IpcRendererEvent, id: ShortcutId) => cb(id);
+    ipcRenderer.on(IpcChannels.SHORTCUT, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.SHORTCUT, handler);
+  },
+
+  moveTabToWindow: (payload) => ipcRenderer.invoke(IpcChannels.MOVE_TAB, payload),
+
+  onTabMoved: (cb) => {
+    const handler = (_: IpcRendererEvent, payload: { url: string; title: string }) => cb(payload);
+    ipcRenderer.on(IpcChannels.TAB_MOVED, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.TAB_MOVED, handler);
   },
 
   platform: process.platform,

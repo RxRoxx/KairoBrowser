@@ -106,6 +106,9 @@ const stub: KairoBrowserApi = {
   onPageMenu: () => () => undefined,
   runPageMenu: async () => undefined,
   onExtensionCloseTab: () => () => undefined,
+  onShortcut: () => () => undefined,
+  moveTabToWindow: async () => false,
+  onTabMoved: () => () => undefined,
   platform: 'linux',
 };
 

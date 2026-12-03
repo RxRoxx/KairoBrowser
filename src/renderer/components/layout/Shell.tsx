@@ -168,14 +168,27 @@ export function Shell() {
 
   const shortcuts = useMemo(
     () => ({
-      onNewTab: () => handleNewTab(),
+      onNewTab: (url?: string) => handleNewTab(url),
       onCloseTab: () => handleCloseTab(),
       onToggleSplit: () => toggleSplit(),
+      onNavigate: (url: string) => navigateActive(url),
     }),
-    [handleCloseTab, handleNewTab, toggleSplit],
+    [handleCloseTab, handleNewTab, navigateActive, toggleSplit],
   );
 
   useKeyboardShortcuts(shortcuts);
+
+  useEffect(() => {
+    if (!electron) return;
+    return getApi().onTabMoved(({ url, title }) => {
+      const tab = useBrowserStore.getState().addTab(url || undefined);
+      if (title && url) useBrowserStore.getState().updateTab(tab.id, { title });
+      if (isShellUrl(tab.url)) hideGuestPages();
+      else void getApi().createTab(tab.id, tab.url);
+      setAddressDraft(addressBarValue(tab.url));
+      if (isHomeUrl(tab.url)) focusAddressBar();
+    });
+  }, [electron, setAddressDraft]);
 
   useEffect(() => {
     if (!electron || !hydrated) return;

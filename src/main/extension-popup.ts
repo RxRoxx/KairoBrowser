@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { IpcChannels } from '../shared/channels';
 import { grantActiveTab } from './extension-host';
+import { noteExtensionIdle } from './extensions';
 import { isGoogleSignIn, presentFor, presentGoogle, userAgentFor } from './webstore';
 
 let popup: WebContentsView | null = null;
@@ -17,6 +18,7 @@ export function closeExtensionPopup(): void {
   const current = popup;
   const win = popupWin;
   const resize = onResize;
+  const closedId = popupId;
   popup = null;
   popupId = null;
   popupWin = null;
@@ -29,6 +31,11 @@ export function closeExtensionPopup(): void {
     // The window is already gone.
   }
   if (!current.webContents.isDestroyed()) current.webContents.close();
+  if (closedId) noteExtensionIdle(closedId);
+}
+
+export function extensionAuthOpen(): boolean {
+  return Boolean(authView && !authView.webContents.isDestroyed());
 }
 
 export function extensionPopupOpen(id?: string): boolean {

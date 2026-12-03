@@ -149,13 +149,19 @@ export async function runFullscreen(): Promise<void> {
   else await document.documentElement.requestFullscreen();
 }
 
-export function runFind(text: string): void {
+let lastFind = '';
+
+export function runFind(text: string, next = false, forward = true): void {
+  if (text) lastFind = text;
+  const query = text || lastFind;
   const tabId = activePageId();
   if (tabId) {
     void getApi().pageCommand({
       tabId,
-      action: text ? 'find' : 'find-stop',
-      text,
+      action: query ? 'find' : 'find-stop',
+      text: query,
+      findNext: next,
+      forward,
     });
     return;
   }

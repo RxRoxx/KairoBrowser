@@ -169,6 +169,7 @@ export type TabMenuCommand =
   | 'split'
   | 'group'
   | 'move-window'
+  | 'move-other'
   | 'copy-url'
   | 'reload'
   | 'duplicate'
@@ -310,6 +311,8 @@ export interface PageCommand {
   tabId: string | null;
   action: PageAction;
   text?: string;
+  findNext?: boolean;
+  forward?: boolean;
 }
 
 export interface DownloadEvent {

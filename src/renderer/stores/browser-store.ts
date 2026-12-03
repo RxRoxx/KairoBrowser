@@ -25,6 +25,18 @@ import {
   type WorkspaceState,
 } from '../../shared/types';
 
+const closedTabs: Array<{ url: string; title: string }> = [];
+
+export function takeClosedTab(): { url: string; title: string } | null {
+  return closedTabs.pop() ?? null;
+}
+
+function rememberClosed(tab: { url: string; title: string } | undefined): void {
+  if (!tab || isHomeUrl(tab.url) || isShellUrl(tab.url)) return;
+  closedTabs.push({ url: tab.url, title: tab.title });
+  if (closedTabs.length > 25) closedTabs.shift();
+}
+
 function deferredLocalStorage<S>(): PersistStorage<S> {
   let timer = 0;
   let pending: { name: string; value: StorageValue<S> } | null = null;
@@ -447,6 +459,7 @@ export const useBrowserStore = create<BrowserStore>()(
       closeTab: (tabId) => {
         const wsId = get().activeWorkspaceId;
         const ws = get().workspaces[wsId];
+        rememberClosed(ws.tabs.find((tab) => tab.id === tabId));
         if (ws.tabs.length <= 1) {
           const tab = createTab(NEW_TAB_URL, 'Home');
           set((s) => ({
@@ -1217,6 +1230,17 @@ export const useBrowserStore = create<BrowserStore>()(
           });
         }
         state.setHydrated(true);
+        if (freshWindow && !freshHasState) {
+          queueMicrotask(() => {
+            const current = useBrowserStore.getState();
+            useBrowserStore.setState({
+              favorites: [...current.favorites],
+              bookmarkGroups: [...current.bookmarkGroups],
+              history: [...current.history],
+              watchlist: [...current.watchlist],
+            });
+          });
+        }
       },
     },
   ),

@@ -97,10 +97,9 @@ function releaseSidebarView(state: OverlayState): void {
 
 function scheduleSidebarRelease(state: OverlayState): void {
   if (state.releaseTimer) clearTimeout(state.releaseTimer);
-  state.releaseTimer = setTimeout(() => {
-    state.releaseTimer = null;
-    if (!state.shown) releaseSidebarView(state);
-  }, 12_000);
+  state.releaseTimer = null;
+  const view = state.view;
+  if (view && !view.webContents.isDestroyed()) view.webContents.setBackgroundThrottling(true);
 }
 
 function ensureSidebarView(state: OverlayState): WebContentsView {
@@ -160,6 +159,7 @@ export function attachSidebarOverlay(win: BrowserWindow): void {
     pointerHot: false,
   };
   overlays.set(win.id, state);
+  ensureSidebarView(state);
   win.on('resize', () => {
     if (!state.view?.getVisible()) return;
     place(state);

@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AppWindow,
@@ -8,6 +8,7 @@ import {
   FlaskConical,
   Folder,
   House,
+  Loader2,
   MessageCircle,
   Plus,
   Search,
@@ -29,7 +30,9 @@ import {
 import { Logo } from '../common/Logo';
 import { FrameMeter } from './FrameMeter';
 import { PriceStack } from './PriceStack';
-import { WalletPanel } from './WalletPanel';
+const WalletPanel = lazy(() =>
+  import('./WalletPanel').then((module) => ({ default: module.WalletPanel })),
+);
 
 const WORKSPACE_ICONS: Record<WorkspaceId, typeof AppWindow> = {
   solana: AppWindow,
@@ -296,6 +299,16 @@ export function Sidebar({
   onMouseEnter,
   onMouseLeave,
 }: Props) {
+  const [walletMounted, setWalletMounted] = useState(walletOpen);
+  useEffect(() => {
+    if (walletOpen) {
+      setWalletMounted(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setWalletMounted(false), 8_000);
+    return () => window.clearTimeout(timer);
+  }, [walletOpen]);
+
   const ws = workspaces[activeWorkspaceId];
   const activeTab = ws.tabs.find((tab) => tab.id === ws.activeTabId);
   const pills = favorites.filter((fav) => fav.url && !isHomeUrl(fav.url) && !fav.groupId).slice(0, 8);
@@ -385,9 +398,23 @@ export function Sidebar({
           })}
         </div>
 
-        {walletOpen ? (
-          <WalletPanel onOpen={onOpenBookmark} />
-        ) : (
+        {(walletOpen || walletMounted) && (
+          <div className={walletOpen ? 'flex min-h-0 flex-1 flex-col' : 'hidden'} aria-hidden={!walletOpen}>
+            <Suspense
+              fallback={
+                walletOpen ? (
+                  <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 text-ink-faint">
+                    <Loader2 size={18} strokeWidth={1.75} className="animate-spin" />
+                    <span className="text-[12.5px]">Loading wallet</span>
+                  </div>
+                ) : null
+              }
+            >
+              <WalletPanel onOpen={onOpenBookmark} />
+            </Suspense>
+          </div>
+        )}
+        {!walletOpen && (
           <>
         <SidebarSearch url={activeTab?.url ?? ''} onNavigate={onOpenBookmark} />
         <div className="no-drag px-2 pt-2">

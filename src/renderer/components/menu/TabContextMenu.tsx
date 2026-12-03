@@ -71,6 +71,7 @@ export function TabContextMenu({ tabId, x, y, placed = false, onCommand, onClose
     { command: 'new-below', label: 'New tab below' },
     { command: 'split', label: 'Add tab to new split view', icon: true },
     { command: 'group', label: 'Add tab to new group' },
+    { command: 'move-other', label: 'Move tab to other window' },
     { command: 'move-window', label: 'Move tab to new window' },
     'divider',
     { command: 'copy-url', label: 'Copy URL', disabled: !flags.canCopy },

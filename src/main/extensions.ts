@@ -5,7 +5,7 @@ import { IpcChannels } from '../shared/channels';
 import type { BrowserExtension, ExtensionCatalog, ExtensionCommand, ExtensionResult } from '../shared/extensions';
 import { crxToZip, unzip, zipDirectory } from './crx';
 import { grantActiveTab, noteExtensionClick, publishExtensionHostNow } from './extension-host';
-import { closeExtensionPopup, extensionHasPopup, openExtensionPopup } from './extension-popup';
+import { closeExtensionPopup, extensionAuthOpen, extensionHasPopup, extensionPopupOpen, openExtensionPopup } from './extension-popup';
 import { installExtensionShim } from './extension-shim';
 
 interface SavedExtension {
@@ -319,6 +319,15 @@ export async function syncExtensionPage(tabId: number, url: string): Promise<num
   return bound;
 }
 
+function runsInBackground(manifest: Record<string, unknown> | undefined): boolean {
+  const background = manifest?.background;
+  if (!background || typeof background !== 'object') return false;
+  const entry = background as { service_worker?: unknown; page?: unknown; scripts?: unknown };
+  if (typeof entry.service_worker === 'string' && entry.service_worker) return true;
+  if (typeof entry.page === 'string' && entry.page) return true;
+  return Array.isArray(entry.scripts) && entry.scripts.length > 0;
+}
+
 async function wakeBackground(ext: { url: string; manifest: { background?: { service_worker?: string } } }, ses: Session): Promise<void> {
   if (!ext.manifest.background?.service_worker || !ext.url) return;
   const scope = ext.url.endsWith('/') ? ext.url : `${ext.url}/`;
@@ -333,15 +342,46 @@ async function wakeBackground(ext: { url: string; manifest: { background?: { ser
   }
 }
 
+const extensionIdle = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Drop a popup-only extension a few seconds after it closes. Background ones stay running. */
+export function noteExtensionIdle(id: string): void {
+  const loaded = session.defaultSession.extensions.getExtension(id);
+  if (loaded && runsInBackground(loaded.manifest as Record<string, unknown>)) return;
+  const pending = extensionIdle.get(id);
+  if (pending) clearTimeout(pending);
+  extensionIdle.set(
+    id,
+    setTimeout(() => {
+      extensionIdle.delete(id);
+      if (extensionPopupOpen(id) || extensionAuthOpen()) {
+        noteExtensionIdle(id);
+        return;
+      }
+      try {
+        session.defaultSession.extensions.removeExtension(id);
+      } catch {
+        // Already unloaded.
+      }
+    }, 8_000),
+  );
+}
+
+export function noteExtensionUsed(id: string): void {
+  const pending = extensionIdle.get(id);
+  if (!pending) return;
+  clearTimeout(pending);
+  extensionIdle.delete(id);
+}
+
 export async function loadExtensionsInto(ses: Session): Promise<void> {
   if (ses === session.defaultSession) return;
   for (const item of readRegistry()) {
     if (!item.enabled || !fs.existsSync(path.join(item.path, 'manifest.json'))) continue;
     try {
-      const ext = await ses.extensions.loadExtension(item.path, { allowFileAccess: false });
-      await wakeBackground(ext, ses);
+      installExtensionShim(item.path);
     } catch (error) {
-      console.error('Failed to load extension in this window', item.path, error);
+      console.error('Failed to prepare extension in this window', item.path, error);
     }
   }
 }
@@ -353,14 +393,15 @@ export async function restoreExtensions(): Promise<void> {
     if (!item.enabled || !fs.existsSync(path.join(item.path, 'manifest.json'))) continue;
     try {
       installExtensionShim(item.path);
+      const manifest = readManifest(item.path);
+      if (!runsInBackground(manifest ?? undefined)) continue;
       const ext = await session.defaultSession.extensions.loadExtension(item.path, {
         allowFileAccess: false,
       });
       await wakeBackground(ext, session.defaultSession);
       item.id = ext.id;
     } catch (error) {
-      console.error('Failed to load extension', item.path, error);
-      item.enabled = false;
+      console.error('Failed to prepare extension', item.path, error);
     }
   }
   writeRegistry(items);
@@ -486,6 +527,7 @@ async function loadFromDirectory(
       allowFileAccess: false,
     });
     await wakeBackground(ext, session.defaultSession);
+    noteExtensionIdle(ext.id);
     const kept = stale;
     const next = previous.filter((item) => item.path !== manifestDir && item.id !== ext.id);
     const saved: SavedExtension = {
@@ -583,6 +625,7 @@ export async function setExtensionEnabled(id: string, enabled: boolean): Promise
     item.enabled = true;
     writeRegistry(items);
     publishExtensionHostNow();
+    noteExtensionIdle(ext.id);
     return { ok: true, extension: infoFromRecord(item) ?? undefined };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'Could not enable that extension.' };
@@ -618,6 +661,8 @@ export async function updateExtensions(): Promise<ExtensionResult> {
         item.path = manifestRoot(dest) ?? dest;
       }
       if (!item.enabled) continue;
+      const wasLoaded = Boolean(session.defaultSession.extensions.getExtension(item.id));
+      if (!wasLoaded) continue;
       try {
         session.defaultSession.extensions.removeExtension(item.id);
       } catch {
@@ -694,6 +739,7 @@ function findGuestPage(): { id: number; url: string } | null {
 export async function openInstalledExtension(id: string, tabId?: number, pageUrl?: string): Promise<ExtensionResult> {
   const parent = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
   if (!parent) return { ok: false, error: 'No window is open.' };
+  noteExtensionUsed(id);
   let loaded = session.defaultSession.extensions.getExtension(id);
   if (!loaded) {
     const items = readRegistry();
@@ -735,8 +781,11 @@ export async function openInstalledExtension(id: string, tabId?: number, pageUrl
     grantActiveTab(loaded.id, tab, url);
     noteExtensionClick(loaded.id, tab);
     await wakeBackground(loaded, session.defaultSession);
+    noteExtensionIdle(loaded.id);
     return { ok: true };
   }
   const opened = openExtensionPopup(parent, loaded.id, popupTab, url);
+  if (opened.ok && extensionPopupOpen(loaded.id)) noteExtensionUsed(loaded.id);
+  else noteExtensionIdle(loaded.id);
   return opened.ok ? { ok: true } : { ok: false, error: opened.error };
 }

@@ -675,14 +675,17 @@ export class ViewManager {
     return wc ? wc.getZoomFactor() : null;
   }
 
-  find(tabId: string, text: string): boolean {
+  find(tabId: string, text: string, options?: { findNext?: boolean; forward?: boolean }): boolean {
     const wc = this.loadedWebContents(tabId);
     if (!wc) return false;
     if (!text) {
       wc.stopFindInPage('clearSelection');
       return true;
     }
-    wc.findInPage(text);
+    wc.findInPage(text, {
+      findNext: options?.findNext ?? false,
+      forward: options?.forward !== false,
+    });
     return true;
   }
 
