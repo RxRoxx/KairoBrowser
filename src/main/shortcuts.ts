@@ -1,6 +1,7 @@
-import { app, BrowserWindow, type WebContents } from 'electron';
+import { app, type WebContents } from 'electron';
 import { IpcChannels } from '../shared/channels';
 import { matchShortcut, type ShortcutId } from '../shared/shortcuts';
+import { windowOwning } from './window-owner';
 
 const MAIN_ONLY = new Set<ShortcutId>(['quit', 'close-window']);
 
@@ -20,7 +21,7 @@ export function installShortcutRelay(): void {
         repeat: input.isAutoRepeat,
       });
       if (!id) return;
-      const win = BrowserWindow.fromWebContents(contents);
+      const win = windowOwning(contents);
       if (!win || win.isDestroyed()) return;
       if (id === 'stop' && !pageIsLoading(contents)) return;
       event.preventDefault();

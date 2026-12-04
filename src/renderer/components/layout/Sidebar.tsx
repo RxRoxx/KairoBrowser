@@ -27,6 +27,13 @@ import {
   type WorkspaceId,
   type WorkspaceState,
 } from '../../../shared/types';
+import {
+  acceptForeignTab,
+  currentWindowId,
+  ensureWindowId,
+  readTabDrag,
+  writeTabDrag,
+} from '../../services/tab-drag';
 import { Logo } from '../common/Logo';
 import { FrameMeter } from './FrameMeter';
 import { PriceStack } from './PriceStack';
@@ -314,6 +321,10 @@ export function Sidebar({
   const pills = favorites.filter((fav) => fav.url && !isHomeUrl(fav.url) && !fav.groupId).slice(0, 8);
   const draggingTab = useRef<string | null>(null);
   const [tabDrop, setTabDrop] = useState<null | { id: string; after: boolean }>(null);
+
+  useEffect(() => {
+    void ensureWindowId();
+  }, []);
   const [bookmarkMenu, setBookmarkMenu] = useState<null | {
     kind: 'favorite' | 'group';
     id: string;
@@ -463,8 +474,13 @@ export function Sidebar({
                 draggable
                 onDragStart={(event) => {
                   draggingTab.current = tab.id;
-                  event.dataTransfer.effectAllowed = 'move';
-                  event.dataTransfer.setData('text/plain', tab.id);
+                  writeTabDrag(event.dataTransfer, {
+                    tabId: tab.id,
+                    url: tab.url,
+                    title: tab.title || '',
+                    favicon: tab.favicon,
+                    windowId: currentWindowId(),
+                  });
                 }}
                 onDragOver={(event) => {
                   event.preventDefault();
@@ -474,7 +490,14 @@ export function Sidebar({
                 }}
                 onDrop={(event) => {
                   event.preventDefault();
-                  const id = draggingTab.current || event.dataTransfer.getData('text/plain');
+                  const foreign = readTabDrag(event.dataTransfer);
+                  if (foreign && foreign.windowId !== currentWindowId()) {
+                    void acceptForeignTab(foreign);
+                    draggingTab.current = null;
+                    setTabDrop(null);
+                    return;
+                  }
+                  const id = draggingTab.current || foreign?.tabId || event.dataTransfer.getData('text/plain');
                   const from = ws.tabs.findIndex((item) => item.id === id);
                   if (from >= 0 && id) {
                     const rect = event.currentTarget.getBoundingClientRect();

@@ -2,6 +2,7 @@ import { WebContentsView, type BrowserWindow } from 'electron';
 import path from 'node:path';
 import type { ChromeOverlayPlace, ChromeSnapshot } from '../shared/types';
 import { IpcChannels } from '../shared/channels';
+import { bindWebContentsWindow } from './window-owner';
 
 interface OverlayState {
   win: BrowserWindow;
@@ -239,6 +240,7 @@ function ensureChromeView(state: OverlayState): WebContentsView {
     if (state.keepFocus) restoreAddressCaret(state);
   });
   state.win.contentView.addChildView(view);
+  bindWebContentsWindow(view.webContents, state.win);
   view.setVisible(false);
   state.view = view;
   state.ready = false;

@@ -66,6 +66,9 @@ export const IpcChannels = {
   EXTENSION_CLOSE_TAB: 'kairobrowser:extension-close-tab',
   MOVE_TAB: 'kairobrowser:move-tab',
   TAB_MOVED: 'kairobrowser:tab-moved',
+  WINDOW_ID: 'kairobrowser:window-id',
+  TAB_DRAG_OFFER: 'kairobrowser:tab-drag-offer',
+  TAB_DRAG_CLOSE: 'kairobrowser:tab-drag-close',
 } as const;
 
 export type IpcChannel = (typeof IpcChannels)[keyof typeof IpcChannels];

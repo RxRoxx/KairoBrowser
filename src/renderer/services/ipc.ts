@@ -110,6 +110,9 @@ const stub: KairoBrowserApi = {
   onShortcut: () => () => undefined,
   moveTabToWindow: async () => false,
   onTabMoved: () => () => undefined,
+  getWindowId: async () => 0,
+  offerTabDrag: async () => false,
+  onTabDragClose: () => () => undefined,
   platform: 'linux',
 };
 

@@ -1,8 +1,9 @@
-import { app, BrowserWindow, session, WebContentsView, type Session, type WebContents } from 'electron';
+import { app, BrowserWindow, session, type Session, type WebContents } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import started from 'electron-squirrel-startup';
 import { createMainWindow } from './main/window';
+import { registerMainWindow, windowOwning } from './main/window-owner';
 import { ViewManager } from './main/view-manager';
 import {
   attachSidebarOverlay,
@@ -49,9 +50,9 @@ app.commandLine.appendSwitch(
   'enable-features',
   'IntensiveWakeUpThrottling,QuickIntensiveWakeUpThrottlingAfterLoading',
 );
-// Cap renderer heaps and process count — one site tab must not eat the machine.
+// Cap renderer heaps — keep room for multiple windows and background tabs.
 app.commandLine.appendSwitch('js-flags', '--max-old-space-size=384');
-app.commandLine.appendSwitch('renderer-process-limit', '6');
+app.commandLine.appendSwitch('renderer-process-limit', '32');
 app.commandLine.appendSwitch('disk-cache-size', '33554432');
 app.commandLine.appendSwitch('silent-debugger-extension-api');
 app.commandLine.appendSwitch('class', 'KairoOS');
@@ -66,6 +67,7 @@ function externalUrl(argv: string[]): string | undefined {
 const launchUrl = externalUrl(process.argv);
 const singleInstance = app.requestSingleInstanceLock();
 const pendingExternal: string[] = [];
+let openExtraWindow: (() => void) | null = null;
 
 function deliverExternal(url: string | undefined): void {
   const win = BrowserWindow.getAllWindows().find((item) => !item.isDestroyed());
@@ -86,26 +88,20 @@ function deliverExternal(url: string | undefined): void {
 
 if (singleInstance) {
   app.on('second-instance', (_event, argv) => {
-    deliverExternal(externalUrl(argv));
+    const url = externalUrl(argv);
+    if (url) {
+      deliverExternal(url);
+      return;
+    }
+    // Launching Kairo again opens another window instead of only focusing the first.
+    if (openExtraWindow) openExtraWindow();
+    else deliverExternal(undefined);
   });
 } else {
   app.quit();
 }
 
 const contexts = new Map<number, ViewManager>();
-
-function windowOwning(sender: WebContents): BrowserWindow | null {
-  const direct = BrowserWindow.fromWebContents(sender);
-  if (direct) return direct;
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (win.isDestroyed()) continue;
-    if (win.webContents.id === sender.id) return win;
-    for (const child of win.contentView.children) {
-      if (child instanceof WebContentsView && child.webContents.id === sender.id) return win;
-    }
-  }
-  return null;
-}
 
 function viewsFor(sender: WebContents): ViewManager | null {
   const win = windowOwning(sender);
@@ -122,6 +118,7 @@ async function openWindow(incognito = false, fresh = false, openUrl?: string): P
   if (incognito) await loadExtensionsInto(ses);
   const views = new ViewManager(ses);
   const win = createMainWindow({ incognito, fresh, ses, openUrl });
+  registerMainWindow(win);
   contexts.set(win.id, views);
   views.attachWindow(win);
   attachSidebarOverlay(win);
@@ -175,6 +172,9 @@ app.whenReady().then(async () => {
   registerIpcHandlers(viewsFor, (incognito, openUrl) => {
     void openWindow(incognito, true, openUrl);
   });
+  openExtraWindow = () => {
+    void openWindow(false, true);
+  };
   const restoring = restoreExtensions();
   await restoring;
   installOriginHook();

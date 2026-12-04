@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect } from 'react';
 import { applyRemoteChrome, chromeMaySync, pickChrome } from '../../services/chrome-sync';
 import { getApi } from '../../services/ipc';
 import { useBrowserStore } from '../../stores/browser-store';
-import { EXTENSIONS_URL } from '../../../shared/types';
+import { EXTENSIONS_URL, isHomeUrl, type TabMenuCommand } from '../../../shared/types';
+import { isIncognitoWindow } from '../../incognito';
 import { QuoteCard } from '../layout/QuoteCard';
 import { AddressSuggestions } from '../navigation/AddressSuggestions';
 import { DomainCheckMenu } from '../navigation/DomainCheckMenu';
@@ -481,8 +482,28 @@ export function ChromeOverlay() {
           useBrowserStore.getState().setTabMenu(null);
           getApi().sendChromeAction({ type: 'close-tab-menu' });
         }}
-        onCommand={(command) => {
-          getApi().sendChromeAction({ type: 'tab-command', tabId: tabMenu.tabId, command });
+        onCommand={(command: TabMenuCommand) => {
+          const tabId = tabMenu.tabId;
+          // Move must run here (overlay IPC). Relaying via Shell used to drop the request.
+          if (command === 'move-other' || command === 'move-window') {
+            void (async () => {
+              const state = useBrowserStore.getState();
+              const tab = state.workspaces[state.activeWorkspaceId].tabs.find((item) => item.id === tabId);
+              state.setTabMenu(null);
+              getApi().sendChromeAction({ type: 'close-tab-menu' });
+              if (!tab) return;
+              if (command === 'move-other') {
+                const moved = await getApi().moveTabToWindow({ url: tab.url, title: tab.title });
+                if (moved) getApi().sendChromeAction({ type: 'close-tab', tabId });
+                return;
+              }
+              const url = isHomeUrl(tab.url) ? undefined : tab.url;
+              await getApi().openWindow(isIncognitoWindow(), url);
+              getApi().sendChromeAction({ type: 'close-tab', tabId });
+            })();
+            return;
+          }
+          getApi().sendChromeAction({ type: 'tab-command', tabId, command });
         }}
       />
     );

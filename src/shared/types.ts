@@ -254,6 +254,7 @@ export type ChromeAction =
   | { type: 'toggle-split' }
   | { type: 'set-workspace'; id: WorkspaceId }
   | { type: 'tab-command'; tabId: string; command: TabMenuCommand }
+  | { type: 'close-tab'; tabId: string }
   | { type: 'close-tab-menu' }
   | { type: 'close-page-menu' }
   | { type: 'page-menu-command'; command: PageMenuCommand }

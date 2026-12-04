@@ -192,6 +192,20 @@ export function Shell() {
   }, [electron, setAddressDraft]);
 
   useEffect(() => {
+    if (!electron) return;
+    return getApi().onTabDragClose((tabId) => {
+      handleCloseTab(tabId);
+    });
+  }, [electron, handleCloseTab]);
+
+  useEffect(() => {
+    if (!electron) return;
+    void import('../../services/tab-drag').then((mod) => {
+      void mod.ensureWindowId();
+    });
+  }, [electron]);
+
+  useEffect(() => {
     if (!electron || !hydrated) return;
     if (new URLSearchParams(window.location.search).get('panel') === 'chrome') return;
     const list = Object.entries(sitePerms).map(([origin, perm]) => ({ origin, ...perm }));
@@ -383,6 +397,7 @@ export function Shell() {
       if (action.type === 'toggle-split') toggleSplit();
       if (action.type === 'set-workspace') setActiveWorkspace(action.id);
       if (action.type === 'tab-command') void runTabCommand(action.tabId, action.command);
+      if (action.type === 'close-tab') handleCloseTab(action.tabId);
       if (action.type === 'close-tab-menu') useBrowserStore.getState().setTabMenu(null);
       if (action.type === 'close-page-menu') useBrowserStore.getState().setPageMenu(null);
       if (action.type === 'page-menu-command') {
@@ -421,7 +436,16 @@ export function Shell() {
       unsubAction();
       unsubDismiss();
     };
-  }, [electron, handleNewTab, holdQuote, navigateActive, releaseQuote, setActiveWorkspace, toggleSplit]);
+  }, [
+    electron,
+    handleCloseTab,
+    handleNewTab,
+    holdQuote,
+    navigateActive,
+    releaseQuote,
+    setActiveWorkspace,
+    toggleSplit,
+  ]);
 
   useEffect(() => {
     if (!electron) return;

@@ -3,6 +3,14 @@ import { useEffect, useRef, useState } from 'react';
 import { addressBarValue, isHomeUrl, isShellUrl, type Favorite } from '../../../shared/types';
 import { focusAddressBar } from '../../services/focus-address';
 import { getApi } from '../../services/ipc';
+import {
+  acceptForeignTab,
+  currentWindowId,
+  ensureWindowId,
+  readTabDrag,
+  TAB_DRAG_MIME,
+  writeTabDrag,
+} from '../../services/tab-drag';
 import { useBrowserStore } from '../../stores/browser-store';
 
 export function TabBar({
@@ -27,6 +35,11 @@ export function TabBar({
   const moveTab = useBrowserStore((s) => s.moveTab);
   const draggingTab = useRef<string | null>(null);
   const [tabDrop, setTabDrop] = useState<null | { id: string; after: boolean }>(null);
+  const [foreignHover, setForeignHover] = useState(false);
+
+  useEffect(() => {
+    void ensureWindowId();
+  }, []);
 
   if (!shown || clean || !workspace) return null;
 
@@ -51,10 +64,53 @@ export function TabBar({
     }
   };
 
+  const isForeignDrag = (transfer: DataTransfer | null) => {
+    if (!transfer?.types) return false;
+    return [...transfer.types].includes(TAB_DRAG_MIME);
+  };
+
+  const dropForeignOrReorder = async (
+    transfer: DataTransfer | null,
+    index: number,
+    after: boolean,
+  ) => {
+    const foreign = readTabDrag(transfer);
+    if (foreign && foreign.windowId !== currentWindowId()) {
+      await acceptForeignTab(foreign);
+      draggingTab.current = null;
+      setTabDrop(null);
+      setForeignHover(false);
+      return;
+    }
+    const id = draggingTab.current || foreign?.tabId || transfer?.getData('text/plain') || '';
+    const from = workspace.tabs.findIndex((item) => item.id === id);
+    if (id && from >= 0) {
+      let to = index + (after ? 1 : 0);
+      if (from < to) to -= 1;
+      if (from !== to) moveTab(id, to);
+    }
+    draggingTab.current = null;
+    setTabDrop(null);
+    setForeignHover(false);
+  };
+
   return (
     <div
-      className="no-drag flex h-9 shrink-0 items-center gap-1 border-b border-line-soft bg-surface-0 pr-1.5 transition-[padding] duration-200"
+      className={`no-drag flex h-9 shrink-0 items-center gap-1 border-b border-line-soft bg-surface-0 pr-1.5 transition-[padding] duration-200 ${
+        foreignHover ? 'ring-1 ring-inset ring-ink/40' : ''
+      }`}
       style={{ paddingLeft: leading + 6 }}
+      onDragOver={(event) => {
+        if (!isForeignDrag(event.dataTransfer) && !draggingTab.current) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        if (isForeignDrag(event.dataTransfer)) setForeignHover(true);
+      }}
+      onDragLeave={() => setForeignHover(false)}
+      onDrop={(event) => {
+        event.preventDefault();
+        void dropForeignOrReorder(event.dataTransfer, workspace.tabs.length, true);
+      }}
     >
       {bookmarks.length > 0 && (
         <div className="flex shrink-0 items-center">
@@ -84,24 +140,24 @@ export function TabBar({
               select(tab.id);
               setTabMenu({ tabId: tab.id, x, y });
             }}
-            onDragStart={() => {
+            onDragStart={(transfer) => {
               draggingTab.current = tab.id;
+              writeTabDrag(transfer, {
+                tabId: tab.id,
+                url: tab.url,
+                title: tab.title || '',
+                favicon: tab.favicon,
+                windowId: currentWindowId(),
+              });
             }}
             onDragOver={(after) => setTabDrop({ id: tab.id, after })}
-            onDrop={(after) => {
-              const id = draggingTab.current;
-              const from = workspace.tabs.findIndex((item) => item.id === id);
-              if (id && from >= 0) {
-                let to = index + (after ? 1 : 0);
-                if (from < to) to -= 1;
-                if (from !== to) moveTab(id, to);
-              }
-              draggingTab.current = null;
-              setTabDrop(null);
+            onDrop={(transfer, after) => {
+              void dropForeignOrReorder(transfer, index, after);
             }}
             onDragEnd={() => {
               draggingTab.current = null;
               setTabDrop(null);
+              setForeignHover(false);
             }}
           />
         ))}
@@ -193,9 +249,9 @@ function TabChip({
   onSelect: () => void;
   onClose: () => void;
   onContext: (x: number, y: number) => void;
-  onDragStart: () => void;
+  onDragStart: (transfer: DataTransfer) => void;
   onDragOver: (after: boolean) => void;
-  onDrop: (after: boolean) => void;
+  onDrop: (transfer: DataTransfer, after: boolean) => void;
   onDragEnd: () => void;
 }) {
   const [siteFailed, setSiteFailed] = useState(false);
@@ -213,20 +269,20 @@ function TabChip({
       tabIndex={0}
       draggable
       onDragStart={(event) => {
-        onDragStart();
-        event.dataTransfer.effectAllowed = 'move';
-        event.dataTransfer.setData('text/plain', title);
+        onDragStart(event.dataTransfer);
       }}
       onDragOver={(event) => {
         event.preventDefault();
+        event.stopPropagation();
         event.dataTransfer.dropEffect = 'move';
         const rect = event.currentTarget.getBoundingClientRect();
         onDragOver(event.clientX > rect.left + rect.width / 2);
       }}
       onDrop={(event) => {
         event.preventDefault();
+        event.stopPropagation();
         const rect = event.currentTarget.getBoundingClientRect();
-        onDrop(event.clientX > rect.left + rect.width / 2);
+        onDrop(event.dataTransfer, event.clientX > rect.left + rect.width / 2);
       }}
       onDragEnd={onDragEnd}
       onClick={onSelect}

@@ -43,9 +43,10 @@ import { adblockState, setAdblockEnabled } from './adblock';
 import { loadSession, saveSession } from './session-store';
 import { clearSite, describeSite, setSitePermissions } from './site-info';
 import type { SitePermission } from '../shared/types';
+import { windowOwning, windowsMatching } from './window-owner';
 
 function notifyExtensionsChanged(sender: WebContents): void {
-  const win = BrowserWindow.fromWebContents(sender);
+  const win = windowOwning(sender);
   if (!win || win.isDestroyed()) return;
   win.webContents.send(IpcChannels.CHROME_ACTION, { type: 'extensions-changed' });
 }
@@ -153,12 +154,12 @@ export function registerIpcHandlers(
   });
 
   ipcMain.handle(IpcChannels.SET_SIDEBAR_OVERLAY, (event, visible: boolean) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
+    const win = windowOwning(event.sender);
     if (win) setSidebarOverlayVisible(win, visible);
   });
 
   ipcMain.handle(IpcChannels.SET_SIDEBAR_HOT, (event, extra: number) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
+    const win = windowOwning(event.sender);
     if (!win || event.sender.id !== win.webContents.id || typeof extra !== 'number') return;
     setSidebarHotExtra(win, extra);
   });
@@ -169,7 +170,7 @@ export function registerIpcHandlers(
     IpcChannels.SET_CHROME_COLOR,
     (event, payload: { surface0?: string; surface1?: string }) => {
       const hex = /^#[0-9a-fA-F]{6}$/;
-      const win = BrowserWindow.fromWebContents(event.sender);
+      const win = windowOwning(event.sender);
       if (payload.surface0 && hex.test(payload.surface0)) {
         win?.setBackgroundColor(payload.surface0);
       }
@@ -249,26 +250,38 @@ export function registerIpcHandlers(
 
   ipcMain.handle(IpcChannels.PAGE_MENU_ACTION, (event, command: PageMenuCommand) => {
     runActivePageMenu(command, (url) => {
-      const win = BrowserWindow.fromWebContents(event.sender);
+      const win = windowOwning(event.sender);
       if (win && !win.isDestroyed()) win.webContents.send(IpcChannels.NEW_WINDOW_REQUEST, { url });
     });
   });
 
   ipcMain.handle(IpcChannels.MOVE_TAB, (event, payload: { url?: string; title?: string }) => {
-    const from = BrowserWindow.fromWebContents(event.sender);
-    const url = typeof payload?.url === 'string' ? payload.url : '';
-    if (!from || from.isDestroyed() || !url) return false;
-    const fromIncognito = from.webContents.getURL().includes('incognito=1');
-    const target = BrowserWindow.getAllWindows().find((win) => {
-      if (win.isDestroyed() || win.id === from.id) return false;
-      return win.webContents.getURL().includes('incognito=1') === fromIncognito;
-    });
-    if (!target) return false;
-    target.webContents.send(IpcChannels.TAB_MOVED, {
-      url,
-      title: typeof payload?.title === 'string' ? payload.title : '',
-    });
+    const from = windowOwning(event.sender);
+    if (!from || from.isDestroyed()) return false;
+    const raw = typeof payload?.url === 'string' ? payload.url : '';
+    const url = /^https?:\/\//i.test(raw) ? raw : '';
+    const title = typeof payload?.title === 'string' ? payload.title : '';
+    let fromIncognito = false;
+    try {
+      fromIncognito = new URL(from.webContents.getURL()).searchParams.get('incognito') === '1';
+    } catch {
+      fromIncognito = from.webContents.getURL().includes('incognito=1');
+    }
+    const others = windowsMatching(fromIncognito, from.id);
+    const target = others.find((win) => win.isFocused()) ?? others[0];
+    if (!target) {
+      // No other window yet — open one for this tab (home becomes a blank window).
+      openWindow(fromIncognito, url || undefined);
+      return true;
+    }
+    const deliver = () => {
+      if (target.isDestroyed()) return;
+      target.webContents.send(IpcChannels.TAB_MOVED, { url, title });
+    };
+    if (target.webContents.isLoading()) target.webContents.once('did-finish-load', deliver);
+    else deliver();
     if (target.isMinimized()) target.restore();
+    target.show();
     target.focus();
     return true;
   });
@@ -279,6 +292,45 @@ export function registerIpcHandlers(
     openWindow(Boolean(incognito), url);
   });
 
+  ipcMain.handle(IpcChannels.WINDOW_ID, (event) => {
+    return windowOwning(event.sender)?.id ?? 0;
+  });
+
+  ipcMain.handle(
+    IpcChannels.TAB_DRAG_OFFER,
+    (
+      event,
+      payload: {
+        tabId?: string;
+        url?: string;
+        title?: string;
+        windowId?: number;
+        favicon?: string | null;
+      },
+    ) => {
+      const target = windowOwning(event.sender);
+      const sourceId = typeof payload?.windowId === 'number' ? payload.windowId : 0;
+      const tabId = typeof payload?.tabId === 'string' ? payload.tabId : '';
+      if (!target || !tabId || !sourceId || sourceId === target.id) return false;
+      const source = BrowserWindow.fromId(sourceId);
+      if (!source || source.isDestroyed()) return false;
+      const raw = typeof payload.url === 'string' ? payload.url : '';
+      const url = /^https?:\/\//i.test(raw) ? raw : '';
+      const title = typeof payload.title === 'string' ? payload.title : '';
+      const deliver = () => {
+        if (target.isDestroyed()) return;
+        target.webContents.send(IpcChannels.TAB_MOVED, { url, title });
+      };
+      if (target.webContents.isLoading()) target.webContents.once('did-finish-load', deliver);
+      else deliver();
+      source.webContents.send(IpcChannels.TAB_DRAG_CLOSE, { tabId });
+      if (target.isMinimized()) target.restore();
+      target.show();
+      target.focus();
+      return true;
+    },
+  );
+
   ipcMain.handle(IpcChannels.SET_AUDIO_MUTED, (event, tabId: string, muted: boolean) => {
     if (typeof tabId !== 'string') return;
     getViews(event.sender)?.setAudioMuted(tabId, Boolean(muted));
@@ -286,7 +338,7 @@ export function registerIpcHandlers(
 
   ipcMain.handle(IpcChannels.PAGE_COMMAND, async (event, command: PageCommand) => {
     const views = getViews(event.sender);
-    const win = BrowserWindow.fromWebContents(event.sender);
+    const win = windowOwning(event.sender);
     if (!views) return;
     const tabId = command.tabId ?? '';
     const shellPage = event.sender;
@@ -345,38 +397,37 @@ export function registerIpcHandlers(
   ipcMain.on(
     IpcChannels.SIDEBAR_EDGE,
     (event, phase: SidebarEdgePhase) => {
-      const owner = BrowserWindow.fromWebContents(event.sender);
-      const win = owner ?? BrowserWindow.getAllWindows()[0];
+      const win = windowOwning(event.sender) ?? BrowserWindow.getAllWindows().find((item) => !item.isDestroyed());
       if (!win || event.sender.id === win.webContents.id) return;
       win.webContents.send(IpcChannels.SIDEBAR_EDGE, phase);
     },
   );
 
   ipcMain.on(IpcChannels.SIDEBAR_STATE, (event, snapshot: SidebarSnapshot) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
+    const win = windowOwning(event.sender);
     if (!win || event.sender.id !== win.webContents.id) return;
     sendSidebarState(win, snapshot);
   });
 
   ipcMain.on(IpcChannels.SIDEBAR_ACTION, (event, action: SidebarAction) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
+    const win = windowOwning(event.sender);
     if (!win || event.sender.id === win.webContents.id) return;
     win.webContents.send(IpcChannels.SIDEBAR_ACTION, action);
   });
 
   ipcMain.handle(IpcChannels.PLACE_CHROME, (event, request: ChromeOverlayPlace) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
+    const win = windowOwning(event.sender);
     if (win) placeChromeOverlay(win, request);
   });
 
   ipcMain.on(IpcChannels.CHROME_STATE, (event, snapshot: ChromeSnapshot) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
+    const win = windowOwning(event.sender);
     if (!win || event.sender.id !== win.webContents.id) return;
     sendChromeState(win, snapshot);
   });
 
   ipcMain.on(IpcChannels.CHROME_ACTION, (event, action: ChromeAction) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
+    const win = windowOwning(event.sender);
     if (!win || event.sender.id === win.webContents.id) return;
     win.webContents.send(IpcChannels.CHROME_ACTION, action);
   });

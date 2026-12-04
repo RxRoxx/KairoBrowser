@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { SidebarEdgePhase, SidebarSnapshot } from '../shared/types';
 import { closeExtensionPopup } from './extension-popup';
 import { IpcChannels } from '../shared/channels';
+import { bindWebContentsWindow } from './window-owner';
 
 const SIDEBAR_WIDTH = 280;
 const EDGE_PX = 56;
@@ -121,6 +122,7 @@ function ensureSidebarView(state: OverlayState): WebContentsView {
   view.setBackgroundColor('#00000000');
   view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   state.win.contentView.addChildView(view);
+  bindWebContentsWindow(view.webContents, state.win);
   view.setVisible(false);
   state.view = view;
   state.ready = false;

@@ -183,10 +183,10 @@ const handedOff = new WeakMap<WebContents, string>();
 
 /**
  * Electron cannot freeze RAM the way Helium/Chromium does — each WebContentsView
- * keeps a full renderer. Cap live views hard and discard the rest (Helium Memory
- * Saver / Hibernate), so background tabs do not OOM the machine.
+ * keeps a full renderer. Hibernate background tabs after they stay off-screen
+ * (Helium Memory Saver), but never while they are playing audio.
  */
-const MAX_LIVE_VIEWS = 1;
+const HIBERNATE_AFTER_MS = 3 * 60 * 1000;
 
 function nudgePage(wc: WebContents): void {
   if (wc.isDestroyed()) return;
@@ -204,6 +204,7 @@ export class ViewManager {
   private attachedIds = new Set<string>();
   private parkedIds = new Set<string>();
   private playingIds = new Set<string>();
+  private discardTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private mru: string[] = [];
   private pageLoading = new Map<string, boolean>();
   constructor(private ses: Session = session.defaultSession) {
@@ -211,7 +212,7 @@ export class ViewManager {
       const tabId = this.tabIdForWebContents(event.sender);
       if (!tabId) return;
       if (live === true) {
-        this.playingIds.add(tabId);
+        this.markPlaying(tabId);
         if (!event.sender.isDestroyed()) event.sender.setBackgroundThrottling(false);
         if (!this.attachedIds.has(tabId)) this.park(tabId, { keepAudio: true });
       } else {
@@ -434,6 +435,7 @@ export class ViewManager {
     const managed = this.views.get(tabId);
     if (!managed) return;
 
+    this.cancelHibernate(tabId);
     this.playingIds.delete(tabId);
     this.attachedIds.delete(tabId);
     this.parkedIds.delete(tabId);
@@ -799,10 +801,6 @@ export class ViewManager {
     this.enforceLiveCap();
   }
 
-  /**
-   * Keep a short warm cache for recent tabs. Anything beyond MAX_LIVE_VIEWS is
-   * discarded (Helium Memory Saver) — CDP freeze does not free Electron RAM.
-   */
   private park(tabId: string, options?: { keepAudio?: boolean }): void {
     const managed = this.views.get(tabId);
     const win = this.window;
@@ -816,8 +814,9 @@ export class ViewManager {
     }
     this.attachedIds.delete(tabId);
     this.parkedIds.add(tabId);
+    const keepAudio = Boolean(options?.keepAudio || this.playingIds.has(tabId));
     if (!managed.view.webContents.isDestroyed()) {
-      managed.view.webContents.setBackgroundThrottling(!options?.keepAudio);
+      managed.view.webContents.setBackgroundThrottling(!keepAudio);
     }
     managed.view.setVisible(false);
     managed.view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
@@ -833,22 +832,52 @@ export class ViewManager {
     this.mru = [tabId, ...this.mru.filter((id) => id !== tabId)].slice(0, 64);
   }
 
+  private markPlaying(tabId: string): void {
+    this.playingIds.add(tabId);
+    this.cancelHibernate(tabId);
+  }
+
+  private cancelHibernate(tabId: string): void {
+    const timer = this.discardTimers.get(tabId);
+    if (!timer) return;
+    clearTimeout(timer);
+    this.discardTimers.delete(tabId);
+  }
+
+  private scheduleHibernate(tabId: string): void {
+    if (this.discardTimers.has(tabId)) return;
+    if (this.attachedIds.has(tabId) || this.playingIds.has(tabId)) return;
+    const timer = setTimeout(() => {
+      this.discardTimers.delete(tabId);
+      if (!this.views.has(tabId)) return;
+      if (this.attachedIds.has(tabId) || this.playingIds.has(tabId)) return;
+      const managed = this.views.get(tabId);
+      const wc = managed?.view.webContents;
+      if (wc && !wc.isDestroyed() && wc.isCurrentlyAudible()) {
+        this.markPlaying(tabId);
+        if (!this.attachedIds.has(tabId)) this.park(tabId, { keepAudio: true });
+        return;
+      }
+      this.discardTab(tabId);
+    }, HIBERNATE_AFTER_MS);
+    this.discardTimers.set(tabId, timer);
+  }
+
+  /** After 3 minutes off-screen, unload unless the tab still has audio. */
   private enforceLiveCap(): void {
-    const keep = new Set<string>([...this.attachedIds, ...this.playingIds]);
-    for (const id of this.mru) {
-      if (keep.size >= MAX_LIVE_VIEWS) break;
-      if (this.views.has(id)) keep.add(id);
-    }
     for (const id of [...this.views.keys()]) {
-      if (keep.has(id)) continue;
-      if (this.attachedIds.has(id) || this.playingIds.has(id)) continue;
-      this.discardTab(id);
+      if (this.attachedIds.has(id) || this.playingIds.has(id)) {
+        this.cancelHibernate(id);
+        continue;
+      }
+      this.scheduleHibernate(id);
     }
   }
 
   /** Helium Hibernate / Memory Saver: unload the renderer; reload on next open. */
   private discardTab(tabId: string): void {
     if (!this.views.has(tabId)) return;
+    if (this.playingIds.has(tabId)) return;
     this.destroyTab(tabId);
     this.onDiscard?.(tabId);
   }
@@ -918,9 +947,9 @@ export class ViewManager {
     wc.on('will-redirect', handoff);
     wc.on('media-started-playing', () => {
       if (wc.isDestroyed() || !wc.isCurrentlyAudible()) return;
-      this.playingIds.add(tabId);
+      this.markPlaying(tabId);
       wc.setBackgroundThrottling(false);
-      if (!this.attachedIds.has(tabId)) this.park(tabId);
+      if (!this.attachedIds.has(tabId)) this.park(tabId, { keepAudio: true });
       emit();
     });
     wc.on('media-paused', () => {

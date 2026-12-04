@@ -88,6 +88,15 @@ export interface KairoBrowserApi {
   onShortcut: (cb: (id: ShortcutId) => void) => () => void;
   moveTabToWindow: (payload: { url: string; title: string }) => Promise<boolean>;
   onTabMoved: (cb: (payload: { url: string; title: string }) => void) => () => void;
+  getWindowId: () => Promise<number>;
+  offerTabDrag: (payload: {
+    tabId: string;
+    url: string;
+    title: string;
+    windowId: number;
+    favicon?: string | null;
+  }) => Promise<boolean>;
+  onTabDragClose: (cb: (tabId: string) => void) => () => void;
   platform: NodeJS.Platform;
 }
 
@@ -239,6 +248,18 @@ const api: KairoBrowserApi = {
     const handler = (_: IpcRendererEvent, payload: { url: string; title: string }) => cb(payload);
     ipcRenderer.on(IpcChannels.TAB_MOVED, handler);
     return () => ipcRenderer.removeListener(IpcChannels.TAB_MOVED, handler);
+  },
+
+  getWindowId: () => ipcRenderer.invoke(IpcChannels.WINDOW_ID),
+
+  offerTabDrag: (payload) => ipcRenderer.invoke(IpcChannels.TAB_DRAG_OFFER, payload),
+
+  onTabDragClose: (cb) => {
+    const handler = (_: IpcRendererEvent, payload: { tabId?: string }) => {
+      if (typeof payload?.tabId === 'string') cb(payload.tabId);
+    };
+    ipcRenderer.on(IpcChannels.TAB_DRAG_CLOSE, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.TAB_DRAG_CLOSE, handler);
   },
 
   platform: process.platform,
