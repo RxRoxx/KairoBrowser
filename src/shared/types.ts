@@ -108,6 +108,7 @@ export type SidebarAction =
   | { type: 'downloads' }
   | { type: 'extensions'; x: number; y: number }
   | { type: 'adblock'; x: number; y: number }
+  | { type: 'bookmark-menu'; x: number; y: number }
   | { type: 'toggle-lock' }
   | { type: 'resize'; width: number }
   | { type: 'quote'; symbol: QuoteSymbol; x: number; bottom: number }

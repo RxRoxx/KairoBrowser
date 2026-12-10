@@ -21,6 +21,7 @@ import {
   RotateCw,
   Search,
   Shield,
+  Star,
   VolumeX,
   Wallet,
   X,
@@ -36,6 +37,8 @@ import {
   type WorkspaceId,
   type WorkspaceState,
 } from '../../../shared/types';
+import { guardChromeDismiss } from '../../services/chrome-sync';
+import { getApi, isElectron } from '../../services/ipc';
 import {
   acceptForeignTab,
   currentWindowId,
@@ -43,9 +46,14 @@ import {
   readTabDrag,
   writeTabDrag,
 } from '../../services/tab-drag';
+import { useBrowserStore } from '../../stores/browser-store';
 import { Logo } from '../common/Logo';
 import { FrameMeter } from './FrameMeter';
 import { PriceStack } from './PriceStack';
+
+const IN_OVERLAY_PANEL =
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('panel') === 'sidebar';
 const WalletPanel = lazy(() =>
   import('./WalletPanel').then((module) => ({ default: module.WalletPanel })),
 );
@@ -109,11 +117,45 @@ function TabGlyph({ tab }: { tab: TabState }) {
   return <span className="flex h-4 w-4 shrink-0 items-center justify-center text-[11px] text-ink-faint">{letter}</span>;
 }
 
-function SidebarSearch({ url, onNavigate }: { url: string; onNavigate?: (url: string) => void }) {
+function SidebarSearch({
+  url,
+  showFav = false,
+  favorites = [],
+  onNavigate,
+}: {
+  url: string;
+  showFav?: boolean;
+  favorites?: Favorite[];
+  onNavigate?: (url: string) => void;
+}) {
   const [value, setValue] = useState('');
   const [focused, setFocused] = useState(false);
+  const bookmarkWasOpen = useRef(false);
+  const bookmarkMenu = useBrowserStore((s) => (IN_OVERLAY_PANEL ? null : s.bookmarkMenu));
   const current = isHomeUrl(url) || isShellUrl(url) ? '' : url;
   const shown = focused ? value : cleanLink(current);
+  const starred = Boolean(current && favorites.some((fav) => fav.url === current));
+  const electron = isElectron();
+  const remoteFav = electron && IN_OVERLAY_PANEL;
+
+  const openFav = (event: MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const width = 220;
+    const x = Math.max(8, Math.round(rect.right - width));
+    const y = Math.round(rect.bottom + 6);
+    if (remoteFav) {
+      getApi().sendSidebarAction({ type: 'bookmark-menu', x, y });
+      return;
+    }
+    if (bookmarkWasOpen.current) {
+      bookmarkWasOpen.current = false;
+      useBrowserStore.getState().setBookmarkMenu(null);
+      return;
+    }
+    useBrowserStore.getState().setBookmarkMenu({ x, y });
+  };
 
   return (
     <form
@@ -147,6 +189,26 @@ function SidebarSearch({ url, onNavigate }: { url: string; onNavigate?: (url: st
           onChange={(event) => setValue(event.target.value)}
           className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-faint"
         />
+        {showFav && (
+          <button
+            type="button"
+            title="Bookmarks"
+            onMouseDown={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              guardChromeDismiss();
+              bookmarkWasOpen.current = !remoteFav && useBrowserStore.getState().bookmarkMenu !== null;
+            }}
+            onClick={openFav}
+            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded ${
+              (!remoteFav && bookmarkMenu) || starred
+                ? 'text-ink'
+                : 'text-ink-faint hover:bg-white/10 hover:text-ink'
+            }`}
+          >
+            <Star size={14} strokeWidth={1.75} fill={starred ? 'currentColor' : 'none'} />
+          </button>
+        )}
       </label>
     </form>
   );
@@ -568,7 +630,12 @@ export function Sidebar({
         )}
         {!walletOpen && (
           <>
-        <SidebarSearch url={activeTab?.url ?? ''} onNavigate={onOpenBookmark} />
+        <SidebarSearch
+          url={activeTab?.url ?? ''}
+          showFav={roundFrame}
+          favorites={favorites}
+          onNavigate={onOpenBookmark}
+        />
         <div className="no-drag px-2 pt-2">
           <span className="block px-1.5 pb-1.5 text-[11px] font-medium uppercase tracking-[0.08em] text-ink-faint">
             Bookmarks

@@ -24,6 +24,23 @@ export function chromeDismissGuarded(): boolean {
   return Date.now() < chromeGuardUntil;
 }
 
+/** Menus that must sync even while the address bar is focused/typing. */
+export function chromeUiBusy(state: BrowserStore): boolean {
+  return Boolean(
+    state.commandPaletteOpen ||
+      state.browserPanel ||
+      state.tabMenu ||
+      state.pageMenu ||
+      state.extensionsMenu ||
+      state.adblockMenu ||
+      state.bookmarkMenu ||
+      state.omnibox ||
+      state.quote ||
+      state.siteInfo ||
+      state.domainCheck,
+  );
+}
+
 export function pickChrome(state: BrowserStore): ChromeSnapshot {
   return {
     workspaces: state.workspaces,

@@ -10,7 +10,12 @@ import {
   type SidebarAction,
   type SidebarSnapshot,
 } from '../../../shared/types';
-import { addressTyping, chromeDismissGuarded, pickChrome } from '../../services/chrome-sync';
+import {
+  addressTyping,
+  chromeDismissGuarded,
+  chromeUiBusy,
+  pickChrome,
+} from '../../services/chrome-sync';
 import { getApi, isElectron } from '../../services/ipc';
 import { useBrowserStore } from '../../stores/browser-store';
 import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts';
@@ -387,6 +392,15 @@ export function Shell() {
         store.setAdblockMenu({ x: action.x, y: action.y });
         return;
       }
+      if (action.type === 'bookmark-menu') {
+        const store = useBrowserStore.getState();
+        if (store.bookmarkMenu) {
+          store.setBookmarkMenu(null);
+          return;
+        }
+        store.setBookmarkMenu({ x: action.x, y: action.y });
+        return;
+      }
       if (action.type === 'toggle-lock') {
         useBrowserStore.getState().toggleSidebarLocked();
         return;
@@ -489,8 +503,12 @@ export function Shell() {
     let publishTimer = 0;
     const flush = () => {
       publishTimer = 0;
-      if (applying || addressTyping()) return;
-      const snapshot = pickChrome(useBrowserStore.getState());
+      if (applying) return;
+      const state = useBrowserStore.getState();
+      // Typing normally pauses sync so live keystrokes stay local — but opening
+      // the star/bookmark (or any chrome UI) must still reach the overlay.
+      if (addressTyping() && !chromeUiBusy(state)) return;
+      const snapshot = pickChrome(state);
       const raw = JSON.stringify(snapshot);
       if (raw === last) return;
       last = raw;
@@ -657,11 +675,12 @@ export function Shell() {
       return;
     }
     if (bookmarkMenu) {
+      const groups = useBrowserStore.getState().bookmarkGroups.length;
       void api.placeChromeOverlay({
         kind: 'show',
         mode: 'context',
         width: 220,
-        height: 96,
+        height: Math.min(320, 80 + groups * 32),
         x: bookmarkMenu.x,
         y: bookmarkMenu.y,
       });

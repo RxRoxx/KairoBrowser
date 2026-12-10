@@ -68,9 +68,9 @@ function waitForPaint(): Promise<void> {
 }
 
 export async function presentChrome(): Promise<void> {
-  await freezePage();
   if (!isElectron()) return;
-  if (useBrowserStore.getState().pageHold.length > 0) await waitForPaint();
+  // Hide guest views first so inline menus (bookmark/star, extensions, …) are
+  // visible and clickable immediately. Waiting on the still left them under the page.
   try {
     await getApi().setChromeHold(true, bumpChromeEpoch());
   } catch {
@@ -82,6 +82,8 @@ export async function presentChrome(): Promise<void> {
       bounds: { x: 0, y: 0, width: 0, height: 0 },
     });
   }
+  await freezePage();
+  if (useBrowserStore.getState().pageHold.length > 0) await waitForPaint();
 }
 
 /** Undo presentChrome so guest pages paint again after an inline glass popup. */

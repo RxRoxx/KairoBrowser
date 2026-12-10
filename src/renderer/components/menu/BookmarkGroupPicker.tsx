@@ -1,5 +1,5 @@
 import { Check, Folder, Plus, Star } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { isHomeUrl } from '../../../shared/types';
 import { useBrowserStore } from '../../stores/browser-store';
@@ -104,10 +104,37 @@ export function BookmarkMenu({
   placed?: boolean;
   onClose: () => void;
 }) {
+  const cardRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (cardRef.current?.contains(target)) return;
+      if (target instanceof Element && target.closest('[title="Bookmarks"]')) return;
+      onClose();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    // Defer so the opening click does not immediately dismiss the menu.
+    const timer = window.setTimeout(() => {
+      document.addEventListener('pointerdown', onDown, true);
+    }, 0);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [onClose]);
+
   const card = (
     <div
+      ref={cardRef}
       data-bookmark-menu
       className="w-[220px] rounded-xl border border-line bg-surface-1 py-1.5 text-ink shadow-[0_16px_50px_rgba(0,0,0,0.45)]"
+      onPointerDown={(event) => event.stopPropagation()}
     >
       <BookmarkGroupPicker onDone={onClose} />
     </div>

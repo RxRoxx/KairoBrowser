@@ -467,6 +467,9 @@ export function AddressBar({ onNavigate }: Props) {
               useBrowserStore.getState().setBookmarkMenu(null);
               return;
             }
+            // Drop address typing so the chrome overlay can receive bookmarkMenu.
+            setLiveAddressDraft(null);
+            inputRef.current?.blur();
             const rect = event.currentTarget.getBoundingClientRect();
             const width = 220;
             useBrowserStore.getState().setBookmarkMenu({
