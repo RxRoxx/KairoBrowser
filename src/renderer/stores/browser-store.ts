@@ -169,6 +169,9 @@ export interface BrowserStore {
   topBarPrices: boolean;
   topBarCoins: QuoteSymbol[];
   sidebarStyle: 'slide' | 'clean';
+  /** Round/slide: keep the sidebar open and resize the page with it. */
+  sidebarLocked: boolean;
+  sidebarWidth: number;
   customizeOpen: boolean;
   browserPanel:
     | null
@@ -222,6 +225,9 @@ export interface BrowserStore {
   toggleTopBarPrices: () => void;
   toggleTopBarCoin: (symbol: QuoteSymbol) => void;
   setSidebarStyle: (style: 'slide' | 'clean') => void;
+  toggleSidebarLocked: () => void;
+  setSidebarWidth: (width: number) => void;
+  applyRoundChrome: (round: boolean) => void;
   setCustomizeOpen: (open: boolean) => void;
   setBrowserPanel: (panel: BrowserStore['browserPanel']) => void;
   openBrowserPanel: (panel: NonNullable<BrowserStore['browserPanel']>) => void;
@@ -326,6 +332,8 @@ export const useBrowserStore = create<BrowserStore>()(
       topBarPrices: true,
       topBarCoins: ['SOL', 'BTC', 'ETH'],
       sidebarStyle: 'slide',
+      sidebarLocked: false,
+      sidebarWidth: 280,
       customizeOpen: false,
       browserPanel: null,
       findOpen: false,
@@ -398,7 +406,26 @@ export const useBrowserStore = create<BrowserStore>()(
         set({
           sidebarStyle,
           sidebarWallet: sidebarStyle === 'clean' ? false : get().sidebarWallet,
+          sidebarLocked: sidebarStyle === 'clean' ? false : get().sidebarLocked,
         }),
+      toggleSidebarLocked: () =>
+        set((s) => ({
+          sidebarLocked: s.sidebarStyle === 'clean' ? false : !s.sidebarLocked,
+        })),
+      setSidebarWidth: (width) =>
+        set({
+          sidebarWidth: Math.max(220, Math.min(420, Math.round(width))),
+        }),
+      applyRoundChrome: (round) => {
+        if (!round) return;
+        set({
+          sidebarStyle: 'slide',
+          bookmarksBar: false,
+          tabBar: false,
+          topBarPrices: false,
+          sidebarWallet: false,
+        });
+      },
       setCustomizeOpen: (open) => set({ customizeOpen: open }),
       setBrowserPanel: (panel) => set({ browserPanel: panel }),
       openBrowserPanel: (browserPanel) =>
@@ -1190,6 +1217,8 @@ export const useBrowserStore = create<BrowserStore>()(
         topBarPrices: s.topBarPrices,
         topBarCoins: s.topBarCoins,
         sidebarStyle: s.sidebarStyle,
+        sidebarLocked: s.sidebarLocked,
+        sidebarWidth: s.sidebarWidth,
         mutedOrigins: s.mutedOrigins,
         sitePerms: s.sitePerms,
         favorites: s.favorites,

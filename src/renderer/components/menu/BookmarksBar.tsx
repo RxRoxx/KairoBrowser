@@ -7,7 +7,7 @@ export function BookmarksBar({ onOpen }: { onOpen: (url: string) => void }) {
   if (!shown) return null;
   const items = favorites.filter((fav) => !isHomeUrl(fav.url) && !fav.groupId).slice(0, 12);
   return (
-    <div className="no-drag flex h-8 shrink-0 items-center gap-1 overflow-x-auto border-b border-line-soft bg-surface-1 px-2">
+    <div className="no-drag flex h-8 shrink-0 items-center gap-1 overflow-x-auto border-b border-line-soft chrome-blur px-2">
       {items.length === 0 && (
         <span className="px-1 text-[12px] text-ink-faint">Bookmarks you save appear here</span>
       )}

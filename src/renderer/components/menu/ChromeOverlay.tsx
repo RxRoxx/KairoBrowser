@@ -520,11 +520,13 @@ export function ChromeOverlay() {
   }
 
   if (menuOpen) {
+    const roundMenu = document.documentElement.dataset.corners === 'round';
     return (
-      <div className="flex w-full items-start justify-end">
+      <div className={`flex w-full items-start ${roundMenu ? 'justify-start' : 'justify-end'}`}>
         <AppMenu
           open
           floating={false}
+          flyoutSide={roundMenu ? 'right' : 'left'}
           onClose={() => useBrowserStore.getState().setCommandPaletteOpen(false)}
           onNavigate={onNavigate}
           onNewTab={(url) => getApi().sendChromeAction({ type: 'new-tab', url })}

@@ -5,7 +5,19 @@ import { IpcChannels } from '../shared/channels';
 import type { BrowserExtension, ExtensionCatalog, ExtensionCommand, ExtensionResult } from '../shared/extensions';
 import { crxToZip, unzip, zipDirectory } from './crx';
 import { grantActiveTab, noteExtensionClick, publishExtensionHostNow } from './extension-host';
-import { closeExtensionPopup, extensionAuthOpen, extensionHasPopup, extensionPopupOpen, openExtensionPopup } from './extension-popup';
+import {
+  closeExtensionPopup,
+  closeExtensionSidePanel,
+  extensionAuthOpen,
+  extensionHasPopup,
+  extensionHasSidePanel,
+  extensionPopupOpen,
+  extensionSidePanelOnAction,
+  extensionSidePanelOpen,
+  getExtensionActionPopup,
+  openExtensionPopup,
+  openInstalledSidePanel,
+} from './extension-popup';
 import { installExtensionShim } from './extension-shim';
 
 interface SavedExtension {
@@ -803,7 +815,29 @@ export async function openInstalledExtension(id: string, tabId?: number, pageUrl
     const bound = await syncExtensionPage(pageId, url);
     if (typeof bound === 'number') popupTab = bound;
   }
-  if (!extensionHasPopup(loaded.id)) {
+  // Chrome: openPanelOnActionClick → side panel. action.setPopup("") → no popup
+  // (Jupiter sidepanel mode) → open side panel. Else → toolbar popup.
+  const actionPopup = getExtensionActionPopup(loaded.id);
+  const popupCleared = actionPopup === '';
+  if (
+    extensionHasSidePanel(loaded.id) &&
+    (extensionSidePanelOnAction(loaded.id) || popupCleared)
+  ) {
+    if (extensionSidePanelOpen(loaded.id)) {
+      closeExtensionSidePanel();
+      noteExtensionIdle(loaded.id);
+      return { ok: true };
+    }
+    const tab = typeof popupTab === 'number' ? popupTab : -1;
+    grantActiveTab(loaded.id, tab, url);
+    noteExtensionClick(loaded.id, tab);
+    await wakeBackground(loaded, session.defaultSession);
+    const opened = openInstalledSidePanel(parent, loaded.id);
+    if (opened.ok) noteExtensionUsed(loaded.id);
+    else noteExtensionIdle(loaded.id);
+    return opened.ok ? { ok: true } : { ok: false, error: opened.error };
+  }
+  if (!extensionHasPopup(loaded.id) && (actionPopup == null || popupCleared)) {
     const tab = typeof popupTab === 'number' ? popupTab : -1;
     grantActiveTab(loaded.id, tab, url);
     noteExtensionClick(loaded.id, tab);
@@ -811,7 +845,7 @@ export async function openInstalledExtension(id: string, tabId?: number, pageUrl
     noteExtensionIdle(loaded.id);
     return { ok: true };
   }
-  const opened = openExtensionPopup(parent, loaded.id, popupTab, url);
+  const opened = openExtensionPopup(parent, loaded.id, popupTab, url, actionPopup);
   if (opened.ok && extensionPopupOpen(loaded.id)) noteExtensionUsed(loaded.id);
   else noteExtensionIdle(loaded.id);
   return opened.ok ? { ok: true } : { ok: false, error: opened.error };

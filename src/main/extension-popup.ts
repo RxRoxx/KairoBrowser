@@ -1,18 +1,25 @@
-import { BrowserWindow, session, webContents, WebContentsView, type Extension, type WebContents } from 'electron';
+import { app, BrowserWindow, session, webContents, WebContentsView, type Extension, type WebContents } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { IpcChannels } from '../shared/channels';
 import { grantActiveTab } from './extension-host';
 import { noteExtensionIdle } from './extensions';
+import { getFrameChrome } from './frame-chrome';
 import { isGoogleSignIn, presentFor, presentGoogle, userAgentFor } from './webstore';
 
 let popup: WebContentsView | null = null;
 let popupId: string | null = null;
 let popupWin: BrowserWindow | null = null;
 let onResize: (() => void) | null = null;
+let sidePanel: WebContentsView | null = null;
+let sidePanelId: string | null = null;
+let sidePanelWin: BrowserWindow | null = null;
+let onSideResize: (() => void) | null = null;
 let authView: WebContentsView | null = null;
 let authWin: BrowserWindow | null = null;
 let onAuthResize: (() => void) | null = null;
+
+const SIDE_PANEL_WIDTH = 360;
 
 export function closeExtensionPopup(): void {
   const current = popup;
@@ -48,6 +55,180 @@ export function raiseExtensionPopup(win: BrowserWindow | null): void {
   win.contentView.addChildView(popup);
 }
 
+export function closeExtensionSidePanel(force = false): void {
+  // Extensions sometimes call close() right after open() when toggling modes.
+  if (!force && Date.now() < sidePanelCloseGuardUntil) return;
+  const current = sidePanel;
+  const win = sidePanelWin;
+  const resize = onSideResize;
+  const closedId = sidePanelId;
+  sidePanel = null;
+  sidePanelId = null;
+  sidePanelWin = null;
+  onSideResize = null;
+  if (win && resize && !win.isDestroyed()) win.removeListener('resize', resize);
+  if (!current) return;
+  try {
+    if (win && !win.isDestroyed()) win.contentView.removeChildView(current);
+  } catch {
+    // Window already gone.
+  }
+  if (!current.webContents.isDestroyed()) current.webContents.close();
+  if (closedId) noteExtensionIdle(closedId);
+}
+
+export function extensionSidePanelOpen(id?: string): boolean {
+  if (!sidePanel || sidePanel.webContents.isDestroyed()) return false;
+  return id ? sidePanelId === id : true;
+}
+
+export function raiseExtensionSidePanel(win: BrowserWindow | null): void {
+  if (!win || win.isDestroyed() || !sidePanel || sidePanelWin?.id !== win.id || !sidePanel.getVisible()) {
+    return;
+  }
+  win.contentView.addChildView(sidePanel);
+}
+
+function placeSidePanel(win: BrowserWindow, view: WebContentsView): void {
+  const [width, height] = win.getContentSize();
+  const chrome = getFrameChrome();
+  const inset = chrome.round ? Math.max(0, 10) : 0;
+  const w = Math.max(280, Math.min(SIDE_PANEL_WIDTH, width - inset * 2 - 40));
+  const x = Math.max(inset, width - w - inset);
+  const y = inset;
+  const h = Math.max(120, height - inset * 2);
+  view.setBounds({ x, y, width: w, height: h });
+}
+
+function sidePanelDebug(message: string): void {
+  try {
+    fs.appendFileSync(
+      path.join(app.getPath('userData'), 'sidepanel-debug.log'),
+      `${new Date().toISOString()} ${message}\n`,
+    );
+  } catch {
+    // Ignore disk errors.
+  }
+}
+
+/** chrome.sidePanel.open — dock the extension page on the right like Chrome. */
+export function openExtensionSidePanel(
+  parent: BrowserWindow,
+  id: string,
+  pageUrl: string,
+): { ok: boolean; error?: string } {
+  let resolved = pageUrl.trim();
+  try {
+    resolved = decodeURIComponent(resolved);
+  } catch {
+    // Already plain.
+  }
+  if (resolved && !/^[a-z][a-z0-9+.-]*:/i.test(resolved)) {
+    resolved = `chrome-extension://${id}/${resolved.replace(/^\//, '')}`;
+  }
+  if (!resolved.startsWith(`chrome-extension://${id}`)) {
+    const ext = session.defaultSession.extensions.getExtension(id);
+    const manifest = ext?.manifest as { side_panel?: { default_path?: string } } | undefined;
+    const fallback = manifest?.side_panel?.default_path;
+    if (fallback && ext) {
+      const base = ext.url.endsWith('/') ? ext.url : `${ext.url}/`;
+      resolved = new URL(fallback.replace(/^\//, ''), base).toString();
+    }
+  }
+  if (!resolved.startsWith(`chrome-extension://${id}`)) {
+    sidePanelDebug(`reject invalid url id=${id} url=${pageUrl}`);
+    return { ok: false, error: 'That side panel URL is invalid.' };
+  }
+  pageUrl = resolved;
+  // Already showing this panel — re-raise it so a buried view becomes visible.
+  if (extensionSidePanelOpen(id)) {
+    sidePanelDebug(`reuse id=${id} url=${pageUrl}`);
+    if (!parent.isDestroyed()) {
+      parent.contentView.addChildView(sidePanel!);
+      placeSidePanel(parent, sidePanel!);
+      sidePanel!.setVisible(true);
+    }
+    return { ok: true };
+  }
+  closeExtensionSidePanel(true);
+  closeExtensionPopup();
+  if (parent.isDestroyed()) return { ok: false, error: 'No window is open.' };
+  sidePanelDebug(`open id=${id} url=${pageUrl}`);
+
+  const view = new WebContentsView({
+    webPreferences: {
+      session: parent.webContents.session,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  view.setBackgroundColor('#1c1c1c');
+  view.webContents.setBackgroundThrottling(false);
+  sidePanel = view;
+  sidePanelId = id;
+  sidePanelWin = parent;
+
+  const wc = view.webContents;
+  wc.setWindowOpenHandler(({ url: openUrl, frameName }) => {
+    if (frameName === 'kairo-auth' && /^https?:\/\//i.test(openUrl)) {
+      beginExtensionAuth(wc, openUrl);
+      return { action: 'deny' };
+    }
+    if ((/^https?:\/\//i.test(openUrl) || openUrl.startsWith('chrome-extension://')) && !parent.isDestroyed()) {
+      parent.webContents.send(IpcChannels.NEW_WINDOW_REQUEST, { url: openUrl });
+    }
+    return { action: 'deny' };
+  });
+  wc.on('console-message', (event) => {
+    const text = String(event.message || '');
+    if (text.includes('kairo-close-popup') && sidePanel === view) {
+      setTimeout(() => {
+        if (sidePanel === view) closeExtensionSidePanel();
+      }, 80);
+    }
+  });
+  wc.on('will-navigate', (event, target) => {
+    if (target.startsWith(`chrome-extension://${id}`) || target.startsWith('data:')) return;
+    event.preventDefault();
+    if (/^https?:\/\//i.test(target) && !parent.isDestroyed()) {
+      parent.webContents.send(IpcChannels.NEW_WINDOW_REQUEST, { url: target });
+    }
+  });
+  wc.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && input.key === 'Escape') {
+      event.preventDefault();
+      closeExtensionSidePanel();
+    }
+  });
+  wc.on('did-fail-load', (_event, code, description, _failed, isMainFrame) => {
+    if (!isMainFrame || code === -3 || sidePanel !== view || wc.isDestroyed()) return;
+    void wc.loadURL(
+      `data:text/html;charset=utf-8,${encodeURIComponent(errorPage(description || 'Could not open this side panel.'))}`,
+    );
+  });
+
+  parent.contentView.addChildView(view);
+  view.setVisible(true);
+  const apply = () => {
+    if (sidePanel === view && !parent.isDestroyed()) placeSidePanel(parent, view);
+  };
+  apply();
+  onSideResize = apply;
+  parent.on('resize', onSideResize);
+  presentFor(wc, pageUrl);
+  void wc.loadURL(pageUrl, { userAgent: userAgentFor(pageUrl) });
+  wc.focus();
+  // Guest layout can re-stack views after this returns — keep the panel on top.
+  setTimeout(() => {
+    if (sidePanel === view && !parent.isDestroyed()) {
+      parent.contentView.addChildView(view);
+      placeSidePanel(parent, view);
+    }
+  }, 0);
+  return { ok: true };
+}
+
 export function raiseExtensionAuth(win: BrowserWindow | null): void {
   if (!win || win.isDestroyed() || !authView || authWin?.id !== win.id) return;
   win.contentView.addChildView(authView);
@@ -59,9 +240,131 @@ export function extensionPopupContains(win: BrowserWindow, x: number, y: number)
   return x >= bounds.x && y >= bounds.y && x < bounds.x + bounds.width && y < bounds.y + bounds.height;
 }
 
+export function extensionSidePanelContains(win: BrowserWindow, x: number, y: number): boolean {
+  if (!sidePanel || sidePanelWin?.id !== win.id || !sidePanel.getVisible()) return false;
+  const bounds = sidePanel.getBounds();
+  return x >= bounds.x && y >= bounds.y && x < bounds.x + bounds.width && y < bounds.y + bounds.height;
+}
+
 export function extensionHasPopup(id: string): boolean {
   const ext = session.defaultSession.extensions.getExtension(id);
   return !!(ext && popupPage(ext));
+}
+
+export function extensionHasSidePanel(id: string): boolean {
+  const ext = session.defaultSession.extensions.getExtension(id);
+  return !!(ext && sidePanelPage(ext, id));
+}
+
+/** chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick }) — toolbar click opens the panel. */
+const sideOnAction = new Map<string, boolean>();
+/** chrome.action.setPopup — empty string clears the popup (sidepanel mode). */
+const actionPopup = new Map<string, string>();
+/** chrome.sidePanel.setOptions({ path }) — per-extension side panel HTML path. */
+const sidePanelPaths = new Map<string, string>();
+/** Ignore close() briefly after we open — some extensions toggle-close on the next open(). */
+let sidePanelCloseGuardUntil = 0;
+/** setOptions / mode-switch hint: popup may close next without a working setPopup hook. */
+const sideModeHints = new Map<string, number>();
+
+export function noteSidePanelModeHint(id: string): void {
+  if (!id) return;
+  sideModeHints.set(id, Date.now());
+}
+
+export function takeSidePanelModeHint(id: string): boolean {
+  const at = sideModeHints.get(id);
+  if (at == null) return false;
+  sideModeHints.delete(id);
+  return Date.now() - at < 2000;
+}
+
+function sideBehaviorFile(): string {
+  return path.join(app.getPath('userData'), 'extension-side-behavior.json');
+}
+
+function actionPopupFile(): string {
+  return path.join(app.getPath('userData'), 'extension-action-popup.json');
+}
+
+function loadSideBehavior(): void {
+  if (sideOnAction.size) return;
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(sideBehaviorFile(), 'utf8'));
+    if (!parsed || typeof parsed !== 'object') return;
+    for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (/^[a-p]{32}$/i.test(id)) sideOnAction.set(id, value === true || value === 1 || value === '1');
+    }
+  } catch {
+    // First run or corrupt file — start empty.
+  }
+}
+
+function loadActionPopup(): void {
+  if (actionPopup.size) return;
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(actionPopupFile(), 'utf8'));
+    if (!parsed || typeof parsed !== 'object') return;
+    for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (/^[a-p]{32}$/i.test(id) && typeof value === 'string') actionPopup.set(id, value);
+    }
+  } catch {
+    // First run or corrupt file — start empty.
+  }
+}
+
+function saveSideBehavior(): void {
+  const out: Record<string, boolean> = {};
+  for (const [id, value] of sideOnAction) out[id] = value;
+  try {
+    fs.writeFileSync(sideBehaviorFile(), JSON.stringify(out));
+  } catch {
+    // Ignore disk errors; in-memory map still works this session.
+  }
+}
+
+function saveActionPopup(): void {
+  const out: Record<string, string> = {};
+  for (const [id, value] of actionPopup) out[id] = value;
+  try {
+    fs.writeFileSync(actionPopupFile(), JSON.stringify(out));
+  } catch {
+    // Ignore disk errors.
+  }
+}
+
+export function setExtensionSidePanelOnAction(id: string, enabled: boolean): void {
+  if (!id || !/^[a-p]{32}$/i.test(id)) return;
+  loadSideBehavior();
+  sideOnAction.set(id, enabled);
+  saveSideBehavior();
+}
+
+export function extensionSidePanelOnAction(id: string): boolean {
+  loadSideBehavior();
+  return sideOnAction.get(id) === true;
+}
+
+export function setExtensionActionPopup(id: string, popup: string): void {
+  if (!id || !/^[a-p]{32}$/i.test(id)) return;
+  loadActionPopup();
+  actionPopup.set(id, popup);
+  saveActionPopup();
+}
+
+/** Undefined = use manifest default. Empty string = popup cleared (sidepanel mode). */
+export function getExtensionActionPopup(id: string): string | undefined {
+  loadActionPopup();
+  return actionPopup.has(id) ? actionPopup.get(id) : undefined;
+}
+
+export function setExtensionSidePanelPath(id: string, panelPath: string): void {
+  if (!id || !/^[a-p]{32}$/i.test(id)) return;
+  if (!panelPath) {
+    sidePanelPaths.delete(id);
+    return;
+  }
+  sidePanelPaths.set(id, panelPath);
 }
 
 function popupPage(ext: Extension): string | null {
@@ -75,13 +378,73 @@ function popupPage(ext: Extension): string | null {
   return new URL(file.replace(/^\//, ''), base).toString();
 }
 
+function extensionUrl(ext: Extension, file: string): string {
+  const base = ext.url.endsWith('/') ? ext.url : `${ext.url}/`;
+  return new URL(file.replace(/^\//, ''), base).toString();
+}
+
+function sidePanelPage(ext: Extension, id?: string): string | null {
+  const tracked = id ? sidePanelPaths.get(id) : undefined;
+  if (tracked) return extensionUrl(ext, tracked);
+  const manifest = ext.manifest as { side_panel?: { default_path?: string } };
+  const file = manifest.side_panel?.default_path;
+  if (file && typeof file === 'string') return extensionUrl(ext, file);
+  // Fallbacks for extensions that enable the panel only via setOptions / convention.
+  const dir = ext.path;
+  for (const candidate of ['sidepanel.html', 'side_panel.html', 'side-panel.html', 'popup.html']) {
+    try {
+      if (fs.existsSync(path.join(dir, candidate.split('?')[0] || candidate))) {
+        return extensionUrl(ext, candidate === 'popup.html' ? 'popup.html?sidePanel=1' : candidate);
+      }
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  return null;
+}
+
+/** Open the docked side panel for an installed extension (toolbar / openPanelOnActionClick). */
+export function openInstalledSidePanel(parent: BrowserWindow, id: string): { ok: boolean; error?: string } {
+  const ext = session.defaultSession.extensions.getExtension(id);
+  if (!ext) return { ok: false, error: 'That extension is not loaded.' };
+  const url = sidePanelPage(ext, id);
+  if (!url) return { ok: false, error: 'This extension has no side panel.' };
+  sidePanelCloseGuardUntil = Date.now() + 800;
+  return openExtensionSidePanel(parent, id, url);
+}
+
+/** Switch into sidepanel mode for any extension: close popup, dock the panel. */
+export function showExtensionAsSidePanel(parent: BrowserWindow, id: string): { ok: boolean; error?: string } {
+  sidePanelDebug(`showAsSidePanel id=${id}`);
+  setExtensionActionPopup(id, '');
+  setExtensionSidePanelOnAction(id, true);
+  closeExtensionPopup();
+  const opened = openInstalledSidePanel(parent, id);
+  sidePanelDebug(`showAsSidePanel result ok=${opened.ok} err=${opened.error ?? ''}`);
+  const raise = () => {
+    if (parent.isDestroyed()) return;
+    openInstalledSidePanel(parent, id);
+    raiseExtensionSidePanel(parent);
+  };
+  // Retry — popup teardown / guest layout can race the first attach.
+  setTimeout(raise, 50);
+  setTimeout(raise, 200);
+  setTimeout(raise, 500);
+  return opened;
+}
+
 function place(win: BrowserWindow, view: WebContentsView, box: { width: number; height: number }): void {
   const [width, height] = win.getContentSize();
   const w = Math.max(240, Math.min(box.width, width - 16, 560));
   const h = Math.max(120, Math.min(box.height, height - 52, 720));
+  // Round: chrome lives in the left sidebar — open next to it, not on the far right.
+  const chrome = getFrameChrome();
+  const x = chrome.round
+    ? Math.max(8, Math.min(chrome.width + 8, width - w - 8))
+    : Math.max(8, width - w - 8);
   view.setBounds({
-    x: Math.max(8, width - w - 8),
-    y: 44,
+    x,
+    y: chrome.round ? 48 : 44,
     width: w,
     height: h,
   });
@@ -132,10 +495,24 @@ function errorPage(message: string): string {
   return `<!doctype html><html><body style="margin:0;background:#1c1c1c;color:#f4f4f5;font:14px sans-serif;padding:24px">${text}</body></html>`;
 }
 
-export function openExtensionPopup(parent: BrowserWindow, id: string, tabId?: number, pageUrl?: string): { ok: boolean; error?: string } {
+export function openExtensionPopup(
+  parent: BrowserWindow,
+  id: string,
+  tabId?: number,
+  pageUrl?: string,
+  popupOverride?: string,
+): { ok: boolean; error?: string } {
   const ext = session.defaultSession.extensions.getExtension(id);
   if (!ext) return { ok: false, error: 'That extension is not loaded.' };
-  const url = popupPage(ext);
+  let url = popupPage(ext);
+  if (typeof popupOverride === 'string' && popupOverride) {
+    const base = ext.url.endsWith('/') ? ext.url : `${ext.url}/`;
+    try {
+      url = new URL(popupOverride.replace(/^\//, ''), base).toString();
+    } catch {
+      url = popupPage(ext);
+    }
+  }
   if (!url) {
     return { ok: false, error: 'This extension has no button popup. It runs inside matching pages.' };
   }
@@ -144,6 +521,7 @@ export function openExtensionPopup(parent: BrowserWindow, id: string, tabId?: nu
     return { ok: true };
   }
   closeExtensionPopup();
+  closeExtensionSidePanel();
   if (parent.isDestroyed()) return { ok: false, error: 'No window is open.' };
 
   const view = new WebContentsView({
@@ -170,14 +548,6 @@ export function openExtensionPopup(parent: BrowserWindow, id: string, tabId?: nu
       parent.webContents.send(IpcChannels.NEW_WINDOW_REQUEST, { url: openUrl });
     }
     return { action: 'deny' };
-  });
-  wc.on('console-message', (event) => {
-    const text = String(event.message || '');
-    if (text.includes('kairo-close-popup') && popup === view) {
-      setTimeout(() => {
-        if (popup === view) closeExtensionPopup();
-      }, 80);
-    }
   });
   wc.on('will-navigate', (event, target) => {
     if (target.startsWith(`chrome-extension://${id}`) || target.startsWith('data:')) return;
@@ -207,7 +577,45 @@ export function openExtensionPopup(parent: BrowserWindow, id: string, tabId?: nu
   onResize = apply;
   parent.on('resize', onResize);
   wc.on('console-message', (event) => {
-    const text = String(event.message || '');
+    let text = String(event.message || '');
+    const kairoAt = text.indexOf('kairo-');
+    if (kairoAt > 0) text = text.slice(kairoAt);
+    const side = /^kairo-open-sidepanel (\S+) (.+)$/.exec(text);
+    if (side && !parent.isDestroyed()) {
+      const sideId = side[1];
+      const sideUrl = decodeURIComponent(side[2]);
+      sidePanelDebug(`popup-console open-sidepanel ${sideId}`);
+      openExtensionSidePanel(parent, sideId, sideUrl);
+      return;
+    }
+    const setPopupMsg = /^kairo-set-popup (\S+) (.+)$/.exec(text);
+    if (setPopupMsg && !parent.isDestroyed()) {
+      const extId = setPopupMsg[1];
+      const raw = setPopupMsg[2];
+      const popupPath = raw === '-' ? '' : decodeURIComponent(raw);
+      if (!popupPath) showExtensionAsSidePanel(parent, extId);
+      else {
+        setExtensionActionPopup(extId, popupPath);
+        closeExtensionSidePanel(true);
+      }
+      return;
+    }
+    if (text.includes('kairo-close-popup') && popup === view) {
+      const closingId = id;
+      setTimeout(() => {
+        if (popup === view) closeExtensionPopup();
+        // Mode switch fallback: setOptions ran, then the popup closed.
+        if (
+          closingId &&
+          !parent.isDestroyed() &&
+          takeSidePanelModeHint(closingId) &&
+          extensionHasSidePanel(closingId)
+        ) {
+          showExtensionAsSidePanel(parent, closingId);
+        }
+      }, 80);
+      return;
+    }
     const sized = /^kairo-popup-size (\d+) (\d+)$/.exec(text);
     if (!sized || popup !== view || parent.isDestroyed()) return;
     const next = { width: Number(sized[1]), height: Number(sized[2]) };

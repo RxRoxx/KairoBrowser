@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   EXTENSIONS_URL,
   HOME_URL,
@@ -17,7 +17,9 @@ import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts';
 import { useSidebarPeek } from '../../hooks/useSidebarPeek';
 import { hideGuestPages } from '../../hooks/useViewSync';
 import { focusAddressBar } from '../../services/focus-address';
+import { presentChrome, releaseChrome } from '../../services/page-actions';
 import { runTabCommand } from '../../services/tab-actions';
+import { AppMenu } from '../menu/AppMenu';
 import { BookmarkMenu } from '../menu/BookmarkGroupPicker';
 import { BookmarksBar } from '../menu/BookmarksBar';
 import { FindBar } from '../menu/FindBar';
@@ -28,9 +30,10 @@ import { PageContextMenu } from '../menu/PageContextMenu';
 import { SessionRestorePrompt } from '../menu/SessionRestorePrompt';
 import { TabContextMenu } from '../menu/TabContextMenu';
 import { isIncognitoWindow } from '../../incognito';
+import { ROUND_FRAME_INSET, setWindowTransparent, useTheme } from '../../theme';
 import { ContentArea } from './ContentArea';
 import { CleanSidebar } from './CleanSidebar';
-import { SIDEBAR_WIDTH, Sidebar } from './Sidebar';
+import { Sidebar } from './Sidebar';
 import { TabBar } from './TabBar';
 import { TopBar } from './TopBar';
 
@@ -46,10 +49,14 @@ export function Shell() {
   const addHistory = useBrowserStore((s) => s.addHistory);
   const getActiveTab = useBrowserStore((s) => s.getActiveTab);
   const sidebarStyle = useBrowserStore((s) => s.sidebarStyle);
+  const sidebarLocked = useBrowserStore((s) => s.sidebarLocked);
+  const sidebarWidth = useBrowserStore((s) => s.sidebarWidth);
   const activeWorkspaceId = useBrowserStore((s) => s.activeWorkspaceId);
   const sidebarWallet = useBrowserStore((s) => s.sidebarWallet);
   const sidebarTransparent = useBrowserStore((s) => s.sidebarTransparent);
   const cryptoPrices = useBrowserStore((s) => s.cryptoPrices);
+  const theme = useTheme();
+  const roundFrame = theme.corners === 'round';
   const workspaces = useBrowserStore((s) => s.workspaces);
   const favorites = useBrowserStore((s) => s.favorites);
   const bookmarkGroups = useBrowserStore((s) => s.bookmarkGroups);
@@ -69,11 +76,45 @@ export function Shell() {
   const sitePerms = useBrowserStore((s) => s.sitePerms);
   const hydrated = useBrowserStore((s) => s.hydrated);
   const setTabMenu = useBrowserStore((s) => s.setTabMenu);
-  const cleanSidebar = sidebarStyle === 'clean';
-  const autoHide = !cleanSidebar;
+  const cleanSidebar = !roundFrame && sidebarStyle === 'clean';
+  const slideLocked = roundFrame || sidebarStyle === 'slide' ? sidebarLocked && !cleanSidebar : false;
+  const autoHide = !cleanSidebar && !slideLocked;
   const { peeking, open, scheduleClose } = useSidebarPeek(autoHide);
-  const sidebarExpanded = cleanSidebar ? sidebarWallet : peeking;
+  const sidebarExpanded = cleanSidebar ? sidebarWallet : slideLocked ? true : peeking;
+  const windowGlass = sidebarTransparent && sidebarStyle !== 'clean';
+  // Transparent mode: paint the sidebar in this window. A separate WebContentsView
+  // overlay kills window alpha on Wayland, so top-bar glass goes solid black.
+  const inlineSidebar = !isElectron() || windowGlass;
+  // Same for menus/popups — chrome overlay WebContentsView also kills glass.
+  const inlineChrome = !isElectron() || windowGlass;
+  const activeUrl = useBrowserStore((s) => {
+    const ws = s.workspaces[s.activeWorkspaceId];
+    return ws?.tabs.find((tab) => tab.id === ws.activeTabId)?.url ?? '';
+  });
+  // Sharp + glass over Home: overlay the shell art so backdrop-blur can frost it
+  // (same trick as the homepage search bar). Round always keeps the floating page
+  // card clear of the sidebar so locked Round layout stays inset + guttered.
+  const overShellArt = !roundFrame && windowGlass && isShellUrl(activeUrl);
+  const sidebarOpen =
+    !cleanSidebar && (slideLocked || (inlineSidebar && sidebarExpanded));
+  const sidebarDocked = sidebarOpen && !overShellArt;
+  // Round: floating page card with gutters; locked sidebar leaves a chrome gap.
+  const pageLeftInset = roundFrame
+    ? sidebarDocked
+      ? sidebarWidth + ROUND_FRAME_INSET
+      : ROUND_FRAME_INSET
+    : sidebarDocked
+      ? sidebarWidth
+      : 0;
   const electron = isElectron();
+
+  useEffect(() => {
+    if (roundFrame) useBrowserStore.getState().applyRoundChrome(true);
+  }, [roundFrame]);
+
+  useEffect(() => {
+    setWindowTransparent(sidebarTransparent && sidebarStyle !== 'clean');
+  }, [sidebarTransparent, sidebarStyle]);
   const quoteTimer = useRef<number | null>(null);
   const holdQuote = useCallback(() => {
     if (quoteTimer.current !== null) window.clearTimeout(quoteTimer.current);
@@ -237,13 +278,13 @@ export function Shell() {
         open();
         return;
       }
-      const past = event.clientX > SIDEBAR_WIDTH + 16;
+      const past = event.clientX > sidebarWidth + 16;
       if (past && !pointerWasPast.current) scheduleClose();
       pointerWasPast.current = past;
     };
     window.addEventListener('mousemove', onMove, true);
     return () => window.removeEventListener('mousemove', onMove, true);
-  }, [autoHide, electron, open, scheduleClose]);
+  }, [autoHide, electron, open, scheduleClose, sidebarWidth]);
 
   useEffect(() => {
     if (!electron || !autoHide) return;
@@ -270,6 +311,9 @@ export function Shell() {
         sidebarWallet: state.sidebarWallet,
         sidebarTransparent: state.sidebarTransparent,
         cryptoPrices: state.cryptoPrices,
+        sidebarLocked: state.sidebarLocked,
+        sidebarWidth: state.sidebarWidth,
+        roundFrame,
       };
       api.publishSidebarState(snapshot);
     };
@@ -293,7 +337,62 @@ export function Shell() {
         return;
       }
       if (action.type === 'leave') {
+        if (useBrowserStore.getState().sidebarLocked) return;
         if (!useBrowserStore.getState().tabMenu) scheduleClose();
+        return;
+      }
+      if (action.type === 'menu') {
+        useBrowserStore.setState({
+          commandPaletteOpen: true,
+          browserPanel: null,
+          extensionsMenu: null,
+          adblockMenu: null,
+          tabMenu: null,
+          pageMenu: null,
+          omnibox: null,
+          quote: null,
+        });
+        return;
+      }
+      if (action.type === 'downloads') {
+        const store = useBrowserStore.getState();
+        if (store.browserPanel === 'downloads') {
+          store.setBrowserPanel(null);
+          return;
+        }
+        store.setExtensionsMenu(null);
+        store.setAdblockMenu(null);
+        store.openBrowserPanel('downloads');
+        return;
+      }
+      if (action.type === 'extensions') {
+        const store = useBrowserStore.getState();
+        if (store.extensionsMenu) {
+          store.setExtensionsMenu(null);
+          return;
+        }
+        store.setAdblockMenu(null);
+        store.setBrowserPanel(null);
+        store.setExtensionsMenu({ x: action.x, y: action.y });
+        return;
+      }
+      if (action.type === 'adblock') {
+        const store = useBrowserStore.getState();
+        if (store.adblockMenu) {
+          store.setAdblockMenu(null);
+          return;
+        }
+        store.setExtensionsMenu(null);
+        store.setBrowserPanel(null);
+        store.setAdblockMenu({ x: action.x, y: action.y });
+        return;
+      }
+      if (action.type === 'toggle-lock') {
+        useBrowserStore.getState().toggleSidebarLocked();
+        return;
+      }
+      if (action.type === 'resize') {
+        useBrowserStore.getState().setSidebarWidth(action.width);
         return;
       }
       if (action.type === 'quote') {
@@ -328,6 +427,34 @@ export function Shell() {
       }
       if (action.type === 'new-tab') handleNewTab();
       if (action.type === 'open-url') handleNewTab(action.url);
+      if (action.type === 'go-back') {
+        const tab = getActiveTab();
+        if (!tab) return;
+        if (isShellUrl(tab.url)) {
+          const previous = homeReturn.get(tab.id);
+          if (previous) navigateActive(previous);
+          return;
+        }
+        void getApi().goBack(tab.id);
+        return;
+      }
+      if (action.type === 'go-forward') {
+        const tab = getActiveTab();
+        if (tab) void getApi().goForward(tab.id);
+        return;
+      }
+      if (action.type === 'reload') {
+        const tab = getActiveTab();
+        if (!tab || isShellUrl(tab.url)) return;
+        updateTab(tab.id, { isLoading: true });
+        void getApi().reload(tab.id);
+        return;
+      }
+      if (action.type === 'stop') {
+        const tab = getActiveTab();
+        if (tab) void getApi().stop(tab.id);
+        return;
+      }
       if (action.type === 'delete-favorite') useBrowserStore.getState().removeFavorite(action.id);
       if (action.type === 'delete-group') useBrowserStore.getState().removeBookmarkGroup(action.id);
       if (action.type === 'rename-group') useBrowserStore.getState().renameBookmarkGroup(action.id, action.name);
@@ -341,7 +468,18 @@ export function Shell() {
       unsubStore();
       unsubAction();
     };
-  }, [electron, handleCloseTab, handleNewTab, holdQuote, navigateActive, open, releaseQuote, scheduleClose, setActiveTab]);
+  }, [
+    electron,
+    handleCloseTab,
+    handleNewTab,
+    holdQuote,
+    navigateActive,
+    open,
+    releaseQuote,
+    roundFrame,
+    scheduleClose,
+    setActiveTab,
+  ]);
 
   useEffect(() => {
     if (!electron) return;
@@ -447,8 +585,28 @@ export function Shell() {
     toggleSplit,
   ]);
 
+  const chromeBusy = Boolean(
+    menuOpen ||
+      browserPanel ||
+      extensionsMenu ||
+      adblockMenu ||
+      bookmarkMenu ||
+      tabMenu ||
+      pageMenu ||
+      omnibox ||
+      siteInfo ||
+      domainCheck,
+  );
+
   useEffect(() => {
-    if (!electron) return;
+    if (!electron || !windowGlass) return;
+    void getApi().placeChromeOverlay({ kind: 'show', mode: 'off' });
+    if (chromeBusy) void presentChrome();
+    else void releaseChrome();
+  }, [chromeBusy, electron, windowGlass]);
+
+  useEffect(() => {
+    if (!electron || windowGlass) return;
     const api = getApi();
     const header = document.querySelector('header');
     const y = header ? Math.round(header.getBoundingClientRect().bottom) : 44;
@@ -478,6 +636,7 @@ export function Shell() {
       void api.placeChromeOverlay({
         kind: 'show',
         mode: 'context',
+        anchor: roundFrame ? 'bottom' : undefined,
         width: 300,
         height: 340,
         x: adblockMenu.x,
@@ -489,6 +648,7 @@ export function Shell() {
       void api.placeChromeOverlay({
         kind: 'show',
         mode: 'context',
+        anchor: roundFrame ? 'bottom' : undefined,
         width: 360,
         height: 420,
         x: extensionsMenu.x,
@@ -510,16 +670,26 @@ export function Shell() {
     if (browserPanel === 'downloads') {
       const button = document.querySelector('[data-downloads-anchor]');
       const rect = button instanceof HTMLElement ? button.getBoundingClientRect() : null;
-      const right = rect ? Math.round(rect.right) : window.innerWidth - 8;
-      const top = rect ? Math.round(rect.bottom + 6) : y;
+      const right = rect
+        ? Math.round(rect.right)
+        : roundFrame
+          ? sidebarWidth - 8
+          : window.innerWidth - 8;
+      const edge = roundFrame
+        ? rect
+          ? Math.round(rect.top - 6)
+          : window.innerHeight - 48
+        : rect
+          ? Math.round(rect.bottom + 6)
+          : y;
       void api.placeChromeOverlay({
         kind: 'show',
         mode: 'context',
-        anchor: 'right',
+        anchor: roundFrame ? 'bottom' : 'right',
         width: 448,
         height: 220,
         x: right,
-        y: top,
+        y: edge,
       });
       return;
     }
@@ -528,7 +698,22 @@ export function Shell() {
       return;
     }
     if (menuOpen) {
-      void api.placeChromeOverlay({ kind: 'show', mode: 'menu', width: 612, height: 420, y });
+      if (roundFrame) {
+        // Round menu button sits at the bottom of the sidebar — open upward.
+        const button = document.querySelector('[data-menu-anchor]');
+        const rect = button instanceof HTMLElement ? button.getBoundingClientRect() : null;
+        void api.placeChromeOverlay({
+          kind: 'show',
+          mode: 'context',
+          anchor: 'bottom',
+          width: 620,
+          height: 420,
+          x: rect ? Math.round(rect.left) : 8,
+          y: rect ? Math.round(rect.top - 6) : window.innerHeight - 48,
+        });
+      } else {
+        void api.placeChromeOverlay({ kind: 'show', mode: 'menu', width: 612, height: 420, y });
+      }
       return;
     }
     if (domainCheck) {
@@ -581,6 +766,7 @@ export function Shell() {
   }, [
     browserPanel,
     electron,
+    windowGlass,
     adblockMenu,
     extensionsMenu,
     bookmarkMenu,
@@ -593,6 +779,8 @@ export function Shell() {
     siteInfo,
     tabMenu,
     pageMenu,
+    roundFrame,
+    sidebarWidth,
   ]);
 
   useEffect(() => {
@@ -600,171 +788,333 @@ export function Shell() {
     void getApi().setSidebarHotExtra(quote ? 340 : 0);
   }, [electron, quote]);
 
+  const roundPad = ROUND_FRAME_INSET;
+
   useEffect(() => {
     if (!electron) return;
-    void getApi().setSidebarOverlay(sidebarExpanded);
+    if (windowGlass) {
+      void getApi().setSidebarOverlay(false);
+      if (!sidebarExpanded) useBrowserStore.setState({ quote: null });
+      return;
+    }
+    void getApi().setSidebarOverlay(sidebarExpanded, sidebarWidth);
     if (!sidebarExpanded) useBrowserStore.setState({ quote: null });
-  }, [electron, sidebarExpanded]);
+  }, [electron, sidebarExpanded, sidebarWidth, windowGlass]);
 
   return (
-    <div className="relative flex h-full w-full overflow-hidden bg-surface-0 text-ink">
-      {!electron && autoHide && !peeking && (
-        <div
-          className="no-drag absolute bottom-0 left-0 top-11 z-30 w-4 bg-transparent"
-          onMouseEnter={open}
-          aria-hidden
-        />
-      )}
+    <div
+      className={`relative h-full w-full overflow-hidden text-ink ${
+        windowGlass
+          ? roundFrame
+            ? 'chrome-glass'
+            : 'bg-transparent'
+          : roundFrame
+            ? 'bg-surface-1'
+            : 'bg-surface-0'
+      }`}
+    >
+      <div
+        className={`relative flex h-full w-full overflow-hidden ${
+          windowGlass ? 'bg-transparent' : roundFrame ? 'bg-surface-1' : 'bg-surface-0'
+        }`}
+      >
+        {inlineSidebar && autoHide && !peeking && (
+          <div
+            className="no-drag absolute bottom-0 left-0 top-11 z-30 w-4 bg-transparent"
+            onMouseEnter={open}
+            aria-hidden
+          />
+        )}
 
-      {cleanSidebar && (
-        <CleanSidebar
-          transparent={false}
-          workspaces={workspaces}
-          activeWorkspaceId={activeWorkspaceId}
-          walletOpen={sidebarWallet}
-          favorites={favorites}
-          onSetWorkspace={setActiveWorkspace}
-          onNewTab={() => handleNewTab()}
-          onSelectTab={(id) => {
-            setActiveTab(id);
-            void getApi().focusTab(id);
-          }}
-          onCloseTab={(id) => handleCloseTab(id)}
-          onOpenBookmark={(url) => handleNewTab(url)}
-        />
-      )}
+        {cleanSidebar && (
+          <CleanSidebar
+            transparent={false}
+            workspaces={workspaces}
+            activeWorkspaceId={activeWorkspaceId}
+            walletOpen={sidebarWallet}
+            favorites={favorites}
+            onSetWorkspace={setActiveWorkspace}
+            onNewTab={() => handleNewTab()}
+            onSelectTab={(id) => {
+              setActiveTab(id);
+              void getApi().focusTab(id);
+            }}
+            onCloseTab={(id) => handleCloseTab(id)}
+            onOpenBookmark={(url) => handleNewTab(url)}
+          />
+        )}
 
-      {!electron && (!cleanSidebar || sidebarWallet) && (
-        <Sidebar
-          floating
-          expanded={sidebarExpanded}
-          workspaces={workspaces}
-          activeWorkspaceId={activeWorkspaceId}
-          walletOpen={sidebarWallet}
-          transparent={sidebarTransparent}
-          cryptoPrices={cryptoPrices}
-          onSetWorkspace={setActiveWorkspace}
-          onMouseEnter={autoHide ? open : undefined}
-          onMouseLeave={autoHide ? scheduleClose : undefined}
-          onNewTab={() => handleNewTab()}
-          onCloseTab={(id) => handleCloseTab(id)}
-          onSelectTab={(id) => {
-            setActiveTab(id);
-            void getApi().focusTab(id);
-          }}
-          favorites={favorites}
-          bookmarkGroups={bookmarkGroups}
-          onOpenBookmark={(url) => handleNewTab(url)}
-          onDeleteFavorite={(id) => useBrowserStore.getState().removeFavorite(id)}
-          onDeleteGroup={(id) => useBrowserStore.getState().removeBookmarkGroup(id)}
-          onRenameGroup={(id, name) => useBrowserStore.getState().renameBookmarkGroup(id, name)}
-          onMoveTab={(id, index) => useBrowserStore.getState().moveTab(id, index)}
-          onTabContext={(id, x, y) => setTabMenu({ tabId: id, x, y })}
-        />
-      )}
+        {inlineSidebar && (!cleanSidebar || sidebarWallet) && (
+          <Sidebar
+            floating
+            expanded={sidebarExpanded}
+            width={sidebarWidth}
+            locked={slideLocked}
+            roundFrame={roundFrame}
+            workspaces={workspaces}
+            activeWorkspaceId={activeWorkspaceId}
+            walletOpen={sidebarWallet}
+            transparent={sidebarTransparent}
+            cryptoPrices={cryptoPrices}
+            onSetWorkspace={setActiveWorkspace}
+            onMouseEnter={autoHide ? open : undefined}
+            onMouseLeave={autoHide ? scheduleClose : undefined}
+            onNewTab={() => handleNewTab()}
+            onCloseTab={(id) => handleCloseTab(id)}
+            onSelectTab={(id) => {
+              setActiveTab(id);
+              void getApi().focusTab(id);
+            }}
+            favorites={favorites}
+            bookmarkGroups={bookmarkGroups}
+            onOpenBookmark={(url) => handleNewTab(url)}
+            onDeleteFavorite={(id) => useBrowserStore.getState().removeFavorite(id)}
+            onDeleteGroup={(id) => useBrowserStore.getState().removeBookmarkGroup(id)}
+            onRenameGroup={(id, name) => useBrowserStore.getState().renameBookmarkGroup(id, name)}
+            onMoveTab={(id, index) => useBrowserStore.getState().moveTab(id, index)}
+            onTabContext={(id, x, y) => setTabMenu({ tabId: id, x, y })}
+            onToggleLock={() => useBrowserStore.getState().toggleSidebarLocked()}
+            onResize={(width) => useBrowserStore.getState().setSidebarWidth(width)}
+            onMenu={() =>
+              useBrowserStore.setState({
+                commandPaletteOpen: true,
+                browserPanel: null,
+                extensionsMenu: null,
+                adblockMenu: null,
+              })
+            }
+            onDownloads={() => {
+              const store = useBrowserStore.getState();
+              if (store.browserPanel === 'downloads') {
+                store.setBrowserPanel(null);
+                return;
+              }
+              store.setExtensionsMenu(null);
+              store.setAdblockMenu(null);
+              store.openBrowserPanel('downloads');
+            }}
+            onExtensions={(x, y) => {
+              const store = useBrowserStore.getState();
+              if (store.extensionsMenu) {
+                store.setExtensionsMenu(null);
+                return;
+              }
+              store.setAdblockMenu(null);
+              store.setBrowserPanel(null);
+              store.setExtensionsMenu({ x, y });
+            }}
+            onAdblock={(x, y) => {
+              const store = useBrowserStore.getState();
+              if (store.adblockMenu) {
+                store.setAdblockMenu(null);
+                return;
+              }
+              store.setExtensionsMenu(null);
+              store.setBrowserPanel(null);
+              store.setAdblockMenu({ x, y });
+            }}
+            onBack={() => {
+              const tab = getActiveTab();
+              if (!tab) return;
+              if (isShellUrl(tab.url)) {
+                const previous = homeReturn.get(tab.id);
+                if (previous) navigateActive(previous);
+                return;
+              }
+              void getApi().goBack(tab.id);
+            }}
+            onForward={() => {
+              const tab = getActiveTab();
+              if (tab) void getApi().goForward(tab.id);
+            }}
+            onReload={() => {
+              const tab = getActiveTab();
+              if (!tab || isShellUrl(tab.url)) return;
+              updateTab(tab.id, { isLoading: true });
+              void getApi().reload(tab.id);
+            }}
+            onStop={() => {
+              const tab = getActiveTab();
+              if (tab) void getApi().stop(tab.id);
+            }}
+          />
+        )}
 
-      {!electron && pageMenu && (
-        <PageContextMenu
-          menu={pageMenu}
-          onClose={() => useBrowserStore.getState().setPageMenu(null)}
-          onCommand={(command) => {
-            useBrowserStore.getState().setPageMenu(null);
-            void getApi().runPageMenu(command);
-          }}
-        />
-      )}
+        {inlineChrome && pageMenu && (
+          <PageContextMenu
+            menu={pageMenu}
+            onClose={() => useBrowserStore.getState().setPageMenu(null)}
+            onCommand={(command) => {
+              useBrowserStore.getState().setPageMenu(null);
+              void getApi().runPageMenu(command);
+            }}
+          />
+        )}
 
-      {!electron && tabMenu && (
-        <TabContextMenu
-          tabId={tabMenu.tabId}
-          x={tabMenu.x}
-          y={tabMenu.y}
-          onClose={() => setTabMenu(null)}
-          onCommand={(command) => void runTabCommand(tabMenu.tabId, command)}
-        />
-      )}
+        {inlineChrome && tabMenu && (
+          <TabContextMenu
+            tabId={tabMenu.tabId}
+            x={tabMenu.x}
+            y={tabMenu.y}
+            onClose={() => setTabMenu(null)}
+            onCommand={(command) => void runTabCommand(tabMenu.tabId, command)}
+          />
+        )}
 
-      {!electron && bookmarkMenu && (
-        <BookmarkMenu
-          x={bookmarkMenu.x}
-          y={bookmarkMenu.y}
-          onClose={() => useBrowserStore.getState().setBookmarkMenu(null)}
-        />
-      )}
+        {inlineChrome && bookmarkMenu && (
+          <BookmarkMenu
+            x={bookmarkMenu.x}
+            y={bookmarkMenu.y}
+            onClose={() => useBrowserStore.getState().setBookmarkMenu(null)}
+          />
+        )}
 
-      {!electron && adblockMenu && (
-        <AdblockPopup
-          x={adblockMenu.x}
-          y={adblockMenu.y}
-          onClose={() => useBrowserStore.getState().setAdblockMenu(null)}
-        />
-      )}
+        {inlineChrome && adblockMenu && (
+          <AdblockPopup
+            x={adblockMenu.x}
+            y={adblockMenu.y}
+            onClose={() => useBrowserStore.getState().setAdblockMenu(null)}
+          />
+        )}
 
-      {!electron && extensionsMenu && (
-        <ExtensionsPopup
-          x={extensionsMenu.x}
-          y={extensionsMenu.y}
-          onClose={() => useBrowserStore.getState().setExtensionsMenu(null)}
-          onManage={() => {
-            useBrowserStore.getState().setExtensionsMenu(null);
-            navigateActive(EXTENSIONS_URL);
-          }}
-        />
-      )}
+        {inlineChrome && extensionsMenu && (
+          <ExtensionsPopup
+            x={extensionsMenu.x}
+            y={extensionsMenu.y}
+            onClose={() => useBrowserStore.getState().setExtensionsMenu(null)}
+            onManage={() => {
+              useBrowserStore.getState().setExtensionsMenu(null);
+              navigateActive(EXTENSIONS_URL);
+            }}
+          />
+        )}
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar
+        {inlineChrome && menuOpen && roundFrame && <RoundBottomAppMenu
+          onClose={() => useBrowserStore.setState({ commandPaletteOpen: false })}
           onNavigate={navigateActive}
-          onNewTab={handleNewTab}
-          onBack={() => {
-            const tab = getActiveTab();
-            if (!tab) return;
-            if (isShellUrl(tab.url)) {
-              const previous = homeReturn.get(tab.id);
-              if (previous) navigateActive(previous);
-              return;
-            }
-            void getApi().goBack(tab.id);
-          }}
-          onForward={() => {
-            const tab = getActiveTab();
-            if (tab) void getApi().goForward(tab.id);
-          }}
-          onReload={() => {
-            const tab = getActiveTab();
-            if (!tab || isShellUrl(tab.url)) return;
-            updateTab(tab.id, { isLoading: true });
-            void getApi().reload(tab.id);
-            if (!isElectron()) {
-              const tabId = tab.id;
-              window.setTimeout(() => {
-                const current = useBrowserStore
-                  .getState()
-                  .getActiveWorkspace()
-                  .tabs.find((item) => item.id === tabId);
-                if (current?.isLoading) updateTab(tabId, { isLoading: false });
-              }, 1400);
-            }
-          }}
-          onHome={() => navigateActive(HOME_URL)}
-          onStop={() => {
-            const tab = getActiveTab();
-            if (tab) void getApi().stop(tab.id);
-          }}
+          onNewTab={(url) => handleNewTab(url)}
           onToggleSplit={toggleSplit}
-        />
-        <TabBar onNavigate={navigateActive} onOpenBookmark={(url) => handleNewTab(url)} leading={sidebarExpanded ? SIDEBAR_WIDTH : 0} />
-        <BookmarksBar onOpen={(url) => handleNewTab(url)} />
-        <FindBar />
-        <ContentArea onNavigate={navigateActive} />
+        />}
+
+        <div
+          className="flex min-h-0 min-w-0 flex-1 flex-col"
+          style={
+            roundFrame
+              ? {
+                  paddingTop: roundPad,
+                  paddingRight: roundPad,
+                  paddingBottom: roundPad,
+                  paddingLeft: pageLeftInset,
+                }
+              : undefined
+          }
+        >
+          {!roundFrame && (
+            <TopBar
+              onNavigate={navigateActive}
+              onNewTab={handleNewTab}
+              onBack={() => {
+                const tab = getActiveTab();
+                if (!tab) return;
+                if (isShellUrl(tab.url)) {
+                  const previous = homeReturn.get(tab.id);
+                  if (previous) navigateActive(previous);
+                  return;
+                }
+                void getApi().goBack(tab.id);
+              }}
+              onForward={() => {
+                const tab = getActiveTab();
+                if (tab) void getApi().goForward(tab.id);
+              }}
+              onReload={() => {
+                const tab = getActiveTab();
+                if (!tab || isShellUrl(tab.url)) return;
+                updateTab(tab.id, { isLoading: true });
+                void getApi().reload(tab.id);
+                if (!isElectron()) {
+                  const tabId = tab.id;
+                  window.setTimeout(() => {
+                    const current = useBrowserStore
+                      .getState()
+                      .getActiveWorkspace()
+                      .tabs.find((item) => item.id === tabId);
+                    if (current?.isLoading) updateTab(tabId, { isLoading: false });
+                  }, 1400);
+                }
+              }}
+              onHome={() => navigateActive(HOME_URL)}
+              onStop={() => {
+                const tab = getActiveTab();
+                if (tab) void getApi().stop(tab.id);
+              }}
+              onToggleSplit={toggleSplit}
+            />
+          )}
+          {!roundFrame && (
+            <TabBar
+              onNavigate={navigateActive}
+              onOpenBookmark={(url) => handleNewTab(url)}
+              leading={sidebarExpanded ? sidebarWidth : 0}
+            />
+          )}
+          {!roundFrame && <BookmarksBar onOpen={(url) => handleNewTab(url)} />}
+          <div
+            className={
+              roundFrame
+                ? 'relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--kairo-frame-radius)] ring-1 ring-white/10'
+                : 'contents'
+            }
+          >
+            <FindBar />
+            <ContentArea leftInset={roundFrame ? 0 : pageLeftInset} onNavigate={navigateActive} />
+          </div>
+        </div>
+        {inlineChrome && (
+          <MenuPanels
+            onNavigate={navigateActive}
+            onOpenBookmark={(url) => handleNewTab(url)}
+          />
+        )}
+        <SessionRestorePrompt />
       </div>
-      {!electron && (
-        <MenuPanels
-          onNavigate={navigateActive}
-          onOpenBookmark={(url) => handleNewTab(url)}
-        />
-      )}
-      <SessionRestorePrompt />
+    </div>
+  );
+}
+
+/** Round sidebar menu button is at the bottom — park AppMenu just above it. */
+function RoundBottomAppMenu({
+  onClose,
+  onNavigate,
+  onNewTab,
+  onToggleSplit,
+}: {
+  onClose: () => void;
+  onNavigate: (url: string) => void;
+  onNewTab: (url?: string) => void;
+  onToggleSplit: () => void;
+}) {
+  const [pos, setPos] = useState({ left: 8, bottom: 56 });
+  useLayoutEffect(() => {
+    const button = document.querySelector('[data-menu-anchor]');
+    if (!(button instanceof HTMLElement)) return;
+    const rect = button.getBoundingClientRect();
+    setPos({
+      left: Math.max(8, Math.round(rect.left)),
+      bottom: Math.max(8, Math.round(window.innerHeight - rect.top + 6)),
+    });
+  }, []);
+  return (
+    <div className="fixed z-[80]" style={{ left: pos.left, bottom: pos.bottom }}>
+      <AppMenu
+        open
+        floating={false}
+        flyoutSide="right"
+        onClose={onClose}
+        onNavigate={onNavigate}
+        onNewTab={onNewTab}
+        onToggleSplit={onToggleSplit}
+      />
     </div>
   );
 }

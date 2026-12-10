@@ -3,10 +3,36 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { IpcChannels } from '../shared/channels';
 import { handleExtensionCommand } from './extension-host';
-import { beginExtensionAuth, expectAuthResult } from './extension-popup';
+import {
+  beginExtensionAuth,
+  closeExtensionSidePanel,
+  expectAuthResult,
+  extensionHasSidePanel,
+  extensionPopupOpen,
+  noteSidePanelModeHint,
+  openExtensionPopup,
+  openExtensionSidePanel,
+  setExtensionActionPopup,
+  setExtensionSidePanelOnAction,
+  setExtensionSidePanelPath,
+  showExtensionAsSidePanel,
+} from './extension-popup';
 import type { ViewManager } from './view-manager';
 
+function focusedWindow(): BrowserWindow | undefined {
+  return (
+    BrowserWindow.getFocusedWindow() ??
+    BrowserWindow.getAllWindows().find((item) => !item.isDestroyed())
+  );
+}
+
 const OPEN_PREFIX = 'kairo-open-tab ';
+const SIDE_PREFIX = 'kairo-open-sidepanel ';
+const SIDE_CLOSE_PREFIX = 'kairo-close-sidepanel ';
+const SIDE_OPTIONS_PREFIX = 'kairo-side-options ';
+const SIDE_BEHAVIOR_PREFIX = 'kairo-side-behavior ';
+const POPUP_PREFIX = 'kairo-open-popup ';
+const SET_POPUP_PREFIX = 'kairo-set-popup ';
 const AUTH_PREFIX = 'kairo-auth-open ';
 const CLOSE_PREFIX = 'kairo-close-tab ';
 const CAPTURE_PREFIX = 'kairo-capture ';
@@ -15,11 +41,22 @@ const CAPTURE_PREFIX = 'kairo-capture ';
 export function installExtensionActions(views: () => Iterable<ViewManager>): void {
   const recent = new Map<string, number>();
   const handle = (text: string, ses: Session) => {
+    const kairoAt = text.indexOf('kairo-');
+    if (kairoAt < 0) return;
+    text = text.slice(kairoAt);
     if (!text.startsWith('kairo-')) return;
-    const now = Date.now();
-    const previous = recent.get(text);
-    if (previous && now - previous < 400) return;
-    recent.set(text, now);
+    // Mode switches must always apply; only debounce noisy open/capture logs.
+    const modeSwitch =
+      text.startsWith(SET_POPUP_PREFIX) ||
+      text.startsWith(SIDE_BEHAVIOR_PREFIX) ||
+      text.startsWith(SIDE_OPTIONS_PREFIX) ||
+      text.startsWith(SIDE_CLOSE_PREFIX);
+    if (!modeSwitch) {
+      const now = Date.now();
+      const previous = recent.get(text);
+      if (previous && now - previous < 400) return;
+      recent.set(text, now);
+    }
     if (handleExtensionCommand(text, ses)) return;
     if (text.startsWith(AUTH_PREFIX)) {
       const [extensionId, requestId, ...rest] = text.slice(AUTH_PREFIX.length).trim().split(' ');
@@ -31,6 +68,81 @@ export function installExtensionActions(views: () => Iterable<ViewManager>): voi
     }
     if (text.startsWith(OPEN_PREFIX)) {
       openTab(decodeURIComponent(text.slice(OPEN_PREFIX.length).trim()));
+      return;
+    }
+    if (text.startsWith(SIDE_PREFIX)) {
+      const rest = text.slice(SIDE_PREFIX.length).trim();
+      const space = rest.indexOf(' ');
+      const extensionId = space >= 0 ? rest.slice(0, space) : rest;
+      const pageUrl = space >= 0 ? decodeURIComponent(rest.slice(space + 1)) : '';
+      const win = focusedWindow();
+      if (win && extensionId && pageUrl) openExtensionSidePanel(win, extensionId, pageUrl);
+      return;
+    }
+    if (text.startsWith(SIDE_CLOSE_PREFIX)) {
+      closeExtensionSidePanel();
+      return;
+    }
+    if (text.startsWith(SIDE_OPTIONS_PREFIX)) {
+      const parts = text.slice(SIDE_OPTIONS_PREFIX.length).trim().split(/\s+/);
+      const extensionId = parts[0] || '';
+      const panelPath = parts[2] ? decodeURIComponent(parts[2]) : '';
+      if (extensionId && panelPath && panelPath !== '-') setExtensionSidePanelPath(extensionId, panelPath);
+      if (!extensionId) return;
+      noteSidePanelModeHint(extensionId);
+      // Race fix: the popup often closes before setPopup reaches us. If the
+      // toolbar popup is open during setOptions, this is a switch to sidepanel.
+      const win = focusedWindow();
+      if (win && extensionPopupOpen(extensionId) && extensionHasSidePanel(extensionId)) {
+        showExtensionAsSidePanel(win, extensionId);
+        setTimeout(() => {
+          if (!win.isDestroyed()) showExtensionAsSidePanel(win, extensionId);
+        }, 120);
+        setTimeout(() => {
+          if (!win.isDestroyed()) showExtensionAsSidePanel(win, extensionId);
+        }, 350);
+      }
+      return;
+    }
+    if (text.startsWith(SIDE_BEHAVIOR_PREFIX)) {
+      const [extensionId, flag] = text.slice(SIDE_BEHAVIOR_PREFIX.length).trim().split(/\s+/);
+      const onAction = flag === '1' || flag === 'true';
+      if (extensionId) setExtensionSidePanelOnAction(extensionId, onAction);
+      const win = focusedWindow();
+      if (win && extensionId && onAction) showExtensionAsSidePanel(win, extensionId);
+      return;
+    }
+    if (text.startsWith(SET_POPUP_PREFIX)) {
+      const rest = text.slice(SET_POPUP_PREFIX.length).trim();
+      const space = rest.indexOf(' ');
+      const extensionId = space >= 0 ? rest.slice(0, space) : rest;
+      let popup = '';
+      if (space >= 0) {
+        const raw = rest.slice(space + 1);
+        if (raw !== '-') {
+          try {
+            popup = decodeURIComponent(raw);
+          } catch {
+            popup = raw;
+          }
+        }
+      }
+      const win = focusedWindow();
+      if (!extensionId) return;
+      // Cleared popup = sidepanel mode. Restored path = popup mode.
+      if (!popup) {
+        if (win) showExtensionAsSidePanel(win, extensionId);
+        else setExtensionActionPopup(extensionId, '');
+      } else {
+        setExtensionActionPopup(extensionId, popup);
+        closeExtensionSidePanel(true);
+      }
+      return;
+    }
+    if (text.startsWith(POPUP_PREFIX)) {
+      const extensionId = text.slice(POPUP_PREFIX.length).trim().split(/\s+/)[0] || '';
+      const win = focusedWindow();
+      if (win && extensionId) openExtensionPopup(win, extensionId);
       return;
     }
     if (text.startsWith(CLOSE_PREFIX)) {

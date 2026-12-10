@@ -56,8 +56,11 @@ export function AddressBar({ onNavigate }: Props) {
 
   const electron = isElectron();
   const shellTab = isShellUrl(activeUrl);
-  /** Home / shell can paint suggestions in this window. Site tabs need the overlay. */
-  const localSuggest = !electron || shellTab;
+  const windowGlass = useBrowserStore(
+    (s) => s.sidebarTransparent && s.sidebarStyle !== 'clean',
+  );
+  /** Home / shell / glass can paint suggestions in this window. Site tabs need the overlay. */
+  const localSuggest = !electron || shellTab || windowGlass;
   const parsed = parseAddressBarInput(query);
   const solana = isSolanaAddress(query);
   const coin = solanaAddressInLink(query);
@@ -484,8 +487,8 @@ export function AddressBar({ onNavigate }: Props) {
         </div>
       )}
 
-      {!electron && siteInfo && <SiteInfoMenu url={siteInfo.url} />}
-      {!electron && domainCheck && <DomainCheckMenu mint={domainCheck.mint} />}
+      {(!electron || windowGlass) && siteInfo && <SiteInfoMenu url={siteInfo.url} />}
+      {(!electron || windowGlass) && domainCheck && <DomainCheckMenu mint={domainCheck.mint} />}
       {suggestionPortal}
 
       {showContractActions && solana && (

@@ -3,9 +3,10 @@ import path from 'node:path';
 import type { SidebarEdgePhase, SidebarSnapshot } from '../shared/types';
 import { closeExtensionPopup } from './extension-popup';
 import { IpcChannels } from '../shared/channels';
+import { setFrameChrome } from './frame-chrome';
 import { bindWebContentsWindow } from './window-owner';
 
-const SIDEBAR_WIDTH = 280;
+const DEFAULT_SIDEBAR_WIDTH = 280;
 const EDGE_PX = 56;
 
 interface OverlayState {
@@ -18,10 +19,36 @@ interface OverlayState {
   targetX: number;
   animating: boolean;
   hotExtra: number;
+  width: number;
+  /** Matches Customize → Round inset around the window chrome. */
+  frameInset: number;
+  /** Customize → Transparent: see-through chrome for desktop blur. */
+  glass: boolean;
   /** Last pointer x inside this window, from a real mouse event. */
   pointerX: number;
   pointerAt: number;
   pointerHot: boolean;
+}
+
+function paintSidebarGlass(state: OverlayState): void {
+  const view = state.view;
+  if (!view || view.webContents.isDestroyed()) return;
+  view.setBackgroundColor('#00000000');
+  const flag = state.glass ? '1' : '0';
+  void view.webContents
+    .executeJavaScript(
+      `(() => {
+        document.documentElement.dataset.transparent = ${JSON.stringify(flag)};
+        for (const node of [document.documentElement, document.body, document.getElementById('root')]) {
+          if (node) node.style.background = 'transparent';
+        }
+      })()`,
+    )
+    .catch(() => undefined);
+}
+
+function sidebarWidth(state: OverlayState): number {
+  return Math.max(220, Math.min(420, Math.round(state.width || DEFAULT_SIDEBAR_WIDTH)));
 }
 
 const overlays = new Map<number, OverlayState>();
@@ -29,10 +56,12 @@ const overlays = new Map<number, OverlayState>();
 function place(state: OverlayState): void {
   if (!state.view || state.win.isDestroyed()) return;
   const [, height] = state.win.getContentSize();
+  // Round inspiration: sidebar is flush chrome; the page card carries the gutters.
+  const width = sidebarWidth(state);
   state.view.setBounds({
     x: Math.round(state.offsetX),
     y: 0,
-    width: SIDEBAR_WIDTH,
+    width,
     height: Math.max(0, height),
   });
 }
@@ -120,6 +149,7 @@ function ensureSidebarView(state: OverlayState): WebContentsView {
     },
   });
   view.setBackgroundColor('#00000000');
+  view.setBorderRadius(0);
   view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   state.win.contentView.addChildView(view);
   bindWebContentsWindow(view.webContents, state.win);
@@ -137,6 +167,7 @@ function ensureSidebarView(state: OverlayState): WebContentsView {
   view.webContents.on('did-finish-load', () => {
     if (state.view !== view) return;
     state.ready = true;
+    paintSidebarGlass(state);
     if (!state.shown) return;
     view.webContents.setBackgroundThrottling(false);
     view.setVisible(true);
@@ -155,10 +186,13 @@ export function attachSidebarOverlay(win: BrowserWindow): void {
     ready: false,
     releaseTimer: null,
     shown: false,
-    offsetX: -SIDEBAR_WIDTH,
-    targetX: -SIDEBAR_WIDTH,
+    offsetX: -DEFAULT_SIDEBAR_WIDTH,
+    targetX: -DEFAULT_SIDEBAR_WIDTH,
     animating: false,
     hotExtra: 0,
+    width: DEFAULT_SIDEBAR_WIDTH,
+    frameInset: 0,
+    glass: true,
     pointerX: -1,
     pointerAt: 0,
     pointerHot: false,
@@ -168,6 +202,22 @@ export function attachSidebarOverlay(win: BrowserWindow): void {
     if (!state.view?.getVisible()) return;
     place(state);
   });
+}
+
+export function setWindowFrameInset(win: BrowserWindow, inset: number): void {
+  const state = overlays.get(win.id);
+  if (!state) return;
+  state.frameInset = Math.max(0, Math.min(24, Math.round(inset)));
+  setFrameChrome(sidebarWidth(state), state.frameInset);
+  place(state);
+  const view = state.view;
+  if (!view || view.webContents.isDestroyed()) return;
+  // Sidebar stays square/flush; page card owns the Round radius.
+  view.setBorderRadius(0);
+  const corners = state.frameInset > 0 ? 'round' : 'sharp';
+  void view.webContents
+    .executeJavaScript(`document.documentElement.dataset.corners=${JSON.stringify(corners)}`)
+    .catch(() => undefined);
 }
 
 export function detachSidebarOverlay(win: BrowserWindow): void {
@@ -181,10 +231,20 @@ export function setSidebarOverlayColor(win: BrowserWindow, _color: string): void
   overlays.get(win.id)?.view?.setBackgroundColor('#00000000');
 }
 
+/** Keep the sidebar overlay document on the same Transparent flag as the main window. */
+export function setSidebarOverlayGlass(win: BrowserWindow, glass: boolean): void {
+  const state = overlays.get(win.id);
+  if (!state) return;
+  state.glass = glass;
+  paintSidebarGlass(state);
+}
+
 /** Close when the pointer is past the sidebar. Never open from this: Wayland reports a fake left-edge point. */
 export function noteSidebarPointer(win: BrowserWindow, x: number): void {
   const state = overlays.get(win.id);
-  if (!state || win.isDestroyed() || !state.shown || !(x > SIDEBAR_WIDTH + 20)) return;
+  if (!state || win.isDestroyed() || !state.shown) return;
+  const edge = sidebarWidth(state) + 20;
+  if (!(x > edge)) return;
   state.pointerX = x;
   state.pointerAt = Date.now();
   applyHot(state, false);
@@ -208,9 +268,17 @@ export function sendSidebarState(win: BrowserWindow, snapshot: SidebarSnapshot):
   view.webContents.send(IpcChannels.SIDEBAR_STATE, snapshot);
 }
 
-export function setSidebarOverlayVisible(win: BrowserWindow, visible: boolean): void {
+export function setSidebarOverlayVisible(
+  win: BrowserWindow,
+  visible: boolean,
+  width?: number,
+): void {
   const state = overlays.get(win.id);
   if (!state || state.win.isDestroyed()) return;
+  if (typeof width === 'number' && Number.isFinite(width)) {
+    state.width = Math.max(220, Math.min(420, Math.round(width)));
+    setFrameChrome(state.width, state.frameInset);
+  }
   state.shown = visible;
   if (visible) {
     if (state.releaseTimer) {
@@ -218,14 +286,21 @@ export function setSidebarOverlayVisible(win: BrowserWindow, visible: boolean): 
       state.releaseTimer = null;
     }
     const view = ensureSidebarView(state);
+    // Keep desktop alpha on the main window — spawning the overlay view can
+    // otherwise leave chrome looking solid black under Transparent.
+    if (state.glass && !state.win.isDestroyed()) {
+      state.win.setBackgroundColor('#00000000');
+    }
+    paintSidebarGlass(state);
     if (!state.ready || view.webContents.isDestroyed()) return;
     view.webContents.setBackgroundThrottling(false);
     view.setVisible(true);
     raise(state);
     animateTo(state, 0);
+    place(state);
     return;
   }
-  if (state.view) animateTo(state, -SIDEBAR_WIDTH);
+  if (state.view) animateTo(state, -sidebarWidth(state));
   scheduleSidebarRelease(state);
 }
 

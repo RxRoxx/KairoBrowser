@@ -43,6 +43,9 @@ export function TopBar({
   onNewTab,
 }: Props) {
   const cleanSidebar = useBrowserStore((s) => s.sidebarStyle === 'clean');
+  const windowGlass = useBrowserStore(
+    (s) => s.sidebarTransparent && s.sidebarStyle !== 'clean',
+  );
   const menuOpen = useBrowserStore((s) => s.commandPaletteOpen);
   const panelOpen = useBrowserStore((s) => s.browserPanel);
   const downloadReady = useBrowserStore((s) => s.downloadReady);
@@ -277,7 +280,7 @@ export function TopBar({
           >
             <EllipsisVertical size={16} strokeWidth={1.75} />
           </IconButton>
-          {!isElectron() && (
+          {(!isElectron() || windowGlass) && (
             <AppMenu
               open={menuOpen}
               onClose={() => setMenuOpen(false)}

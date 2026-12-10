@@ -96,7 +96,7 @@ export function TabBar({
 
   return (
     <div
-      className={`no-drag flex h-9 shrink-0 items-center gap-1 border-b border-line-soft bg-surface-0 pr-1.5 transition-[padding] duration-200 ${
+      className={`no-drag flex h-9 shrink-0 items-center gap-1 border-b border-line-soft chrome-blur pr-1.5 transition-[padding] duration-200 ${
         foreignHover ? 'ring-1 ring-inset ring-ink/40' : ''
       }`}
       style={{ paddingLeft: leading + 6 }}

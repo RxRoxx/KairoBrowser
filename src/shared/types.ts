@@ -93,6 +93,9 @@ export interface SidebarSnapshot {
   sidebarWallet?: boolean;
   sidebarTransparent?: boolean;
   cryptoPrices?: boolean;
+  sidebarLocked?: boolean;
+  sidebarWidth?: number;
+  roundFrame?: boolean;
 }
 
 export type QuoteSymbol = 'BTC' | 'ETH' | 'SOL';
@@ -101,6 +104,12 @@ export type SidebarAction =
   | { type: 'hello' }
   | { type: 'enter' }
   | { type: 'leave' }
+  | { type: 'menu' }
+  | { type: 'downloads' }
+  | { type: 'extensions'; x: number; y: number }
+  | { type: 'adblock'; x: number; y: number }
+  | { type: 'toggle-lock' }
+  | { type: 'resize'; width: number }
   | { type: 'quote'; symbol: QuoteSymbol; x: number; bottom: number }
   | { type: 'quote-close' }
   | { type: 'set-workspace'; id: WorkspaceId }
@@ -108,6 +117,10 @@ export type SidebarAction =
   | { type: 'close-tab'; id: string }
   | { type: 'new-tab' }
   | { type: 'open-url'; url: string }
+  | { type: 'go-back' }
+  | { type: 'go-forward' }
+  | { type: 'reload' }
+  | { type: 'stop' }
   | { type: 'tab-menu'; id: string; x: number; y: number }
   | { type: 'delete-favorite'; id: string }
   | { type: 'delete-group'; id: string }

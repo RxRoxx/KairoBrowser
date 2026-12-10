@@ -22,10 +22,13 @@ import {
   sendSidebarState,
   setSidebarHotExtra,
   setSidebarOverlayColor,
+  setSidebarOverlayGlass,
   setSidebarOverlayVisible,
+  setWindowFrameInset,
 } from './sidebar-overlay';
 import { readDeviceAccent } from './device-accent';
 import { closeExtensionPopup } from './extension-popup';
+import { applyWindowGlass } from './window';
 import {
   inspectExtension,
   installExtension,
@@ -153,9 +156,9 @@ export function registerIpcHandlers(
     return loadSession();
   });
 
-  ipcMain.handle(IpcChannels.SET_SIDEBAR_OVERLAY, (event, visible: boolean) => {
+  ipcMain.handle(IpcChannels.SET_SIDEBAR_OVERLAY, (event, visible: boolean, width?: number) => {
     const win = windowOwning(event.sender);
-    if (win) setSidebarOverlayVisible(win, visible);
+    if (win) setSidebarOverlayVisible(win, Boolean(visible), typeof width === 'number' ? width : undefined);
   });
 
   ipcMain.handle(IpcChannels.SET_SIDEBAR_HOT, (event, extra: number) => {
@@ -168,15 +171,29 @@ export function registerIpcHandlers(
 
   ipcMain.handle(
     IpcChannels.SET_CHROME_COLOR,
-    (event, payload: { surface0?: string; surface1?: string }) => {
+    (event, payload: {
+      surface0?: string;
+      surface1?: string;
+      frameInset?: number;
+      transparent?: boolean;
+    }) => {
       const hex = /^#[0-9a-fA-F]{6}$/;
       const win = windowOwning(event.sender);
-      if (payload.surface0 && hex.test(payload.surface0)) {
-        win?.setBackgroundColor(payload.surface0);
+      const solid =
+        payload.surface0 && hex.test(payload.surface0) ? payload.surface0 : '#101010';
+      if (win) {
+        const glass = payload.transparent === true;
+        applyWindowGlass(win, glass, solid);
+        setSidebarOverlayGlass(win, glass);
       }
       if (payload.surface1 && hex.test(payload.surface1) && win) {
         setSidebarOverlayColor(win, payload.surface1);
         setChromeOverlayColor(win, payload.surface1);
+      }
+      if (win && typeof payload.frameInset === 'number') {
+        setWindowFrameInset(win, payload.frameInset);
+        const radius = payload.frameInset > 0 ? 16 : 0;
+        getViews(event.sender)?.setFrameChrome(payload.frameInset, radius);
       }
     },
   );

@@ -38,6 +38,8 @@ interface Props {
   onNewTab: (url?: string) => void;
   onToggleSplit: () => void;
   floating?: boolean;
+  /** Side the submenu flyout opens toward. Round sidebar menu uses right. */
+  flyoutSide?: 'left' | 'right';
   onFlyoutChange?: (open: boolean) => void;
   onSetWorkspace?: (id: WorkspaceId) => void;
 }
@@ -55,6 +57,7 @@ export function AppMenu({
   onNewTab,
   onToggleSplit,
   floating = true,
+  flyoutSide = 'left',
   onFlyoutChange,
 }: Props) {
   const mod = shortcutLabel();
@@ -129,7 +132,7 @@ export function AppMenu({
   return (
     <div className={floating ? 'absolute right-0 top-full z-50 mt-1 flex items-start' : 'relative flex items-start'}>
       {submenu === 'history' && (
-        <Flyout sharp={!floating}>
+        <Flyout sharp={!floating} side={flyoutSide}>
           {history.slice(0, 6).map((entry) => (
             <Row
               key={entry.id}
@@ -144,7 +147,7 @@ export function AppMenu({
         </Flyout>
       )}
       {submenu === 'bookmarks' && (
-        <Flyout sharp={!floating}>
+        <Flyout sharp={!floating} side={flyoutSide}>
           <BookmarkGroupPicker onDone={onClose} />
           <Divider />
           <Row
@@ -175,12 +178,12 @@ export function AppMenu({
         </Flyout>
       )}
       {submenu === 'groups' && (
-        <Flyout sharp={!floating}>
+        <Flyout sharp={!floating} side={flyoutSide}>
           <BookmarkGroupPicker onDone={onClose} />
         </Flyout>
       )}
       {submenu === 'find' && (
-        <Flyout sharp={!floating}>
+        <Flyout sharp={!floating} side={flyoutSide}>
           <Row
             icon={Search}
             label="Find"
@@ -195,7 +198,7 @@ export function AppMenu({
         </Flyout>
       )}
       {submenu === 'share' && (
-        <Flyout sharp={!floating}>
+        <Flyout sharp={!floating} side={flyoutSide}>
           <Row
             icon={Download}
             label="Save page as..."
@@ -207,7 +210,7 @@ export function AppMenu({
         </Flyout>
       )}
       {submenu === 'tools' && (
-        <Flyout sharp={!floating}>
+        <Flyout sharp={!floating} side={flyoutSide}>
           <Row icon={Layers} label="Split view" shortcut={`${mod}+\\`} onClick={() => run(onToggleSplit)} />
           <Row icon={Wrench} label="Developer tools" onClick={() => run(() => command('devtools'))} />
         </Flyout>
@@ -364,12 +367,24 @@ function Divider() {
   return <div className="my-1 h-px bg-line-soft" />;
 }
 
-function Flyout({ sharp, children }: { sharp?: boolean; children: ReactNode }) {
+function Flyout({
+  sharp,
+  side = 'left',
+  children,
+}: {
+  sharp?: boolean;
+  side?: 'left' | 'right';
+  children: ReactNode;
+}) {
+  const edge =
+    side === 'right'
+      ? 'absolute top-0 left-[calc(100%+4px)]'
+      : 'absolute top-0 right-[calc(100%+4px)]';
   return (
     <div
       className={
         sharp
-          ? 'absolute top-0 right-[calc(100%+4px)] max-h-[640px] w-[280px] overflow-y-auto border border-line bg-surface-1 py-1.5 text-ink'
+          ? `${edge} max-h-[640px] w-[280px] overflow-y-auto border border-line bg-surface-1 py-1.5 text-ink`
           : 'mr-1 max-h-[calc(100vh-3.5rem)] w-[280px] overflow-y-auto rounded-xl border border-line bg-surface-1 py-1.5 text-ink shadow-[0_16px_50px_rgba(0,0,0,0.45)]'
       }
     >

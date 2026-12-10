@@ -7,7 +7,7 @@ interface Sample {
 }
 
 /** Frame time over half a second. Stable stays at 50 fps or better, without a long hitch. */
-export function FrameMeter() {
+export function FrameMeter({ className = '' }: { className?: string }) {
   const [sample, setSample] = useState<Sample | null>(null);
 
   useEffect(() => {
@@ -44,7 +44,9 @@ export function FrameMeter() {
   const stable = sample?.stable ?? true;
 
   return (
-    <div className="no-drag flex items-center gap-2 px-3 pb-1.5 pt-1 text-[10px] tabular-nums text-ink-faint">
+    <div
+      className={`no-drag flex items-center gap-2 px-3 pb-1.5 pt-1 text-[10px] tabular-nums text-ink-faint ${className}`.trim()}
+    >
       <span>{sample ? `${sample.ms} ms` : '— ms'}</span>
       <span>{sample ? `${sample.fps} fps` : '— fps'}</span>
       <span className={`ml-auto ${stable ? 'text-[#3dd68c]' : 'text-danger'}`}>

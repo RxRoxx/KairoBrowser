@@ -3,15 +3,24 @@ import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from 're
 import { createPortal } from 'react-dom';
 import {
   AppWindow,
+  ArrowLeft,
+  ArrowRight,
   ChevronDown,
   ChevronUp,
+  Download,
   FlaskConical,
   Folder,
   House,
   Loader2,
+  Lock,
+  LockOpen,
+  Menu,
   MessageCircle,
   Plus,
+  Puzzle,
+  RotateCw,
   Search,
+  Shield,
   VolumeX,
   Wallet,
   X,
@@ -119,7 +128,7 @@ function SidebarSearch({ url, onNavigate }: { url: string; onNavigate?: (url: st
         (event.currentTarget.querySelector('input') as HTMLInputElement | null)?.blur();
       }}
     >
-      <label className="flex h-8 items-center gap-2 rounded-lg bg-white/[0.08] px-2.5">
+      <label className="flex h-8 items-center gap-2 rounded-md bg-white/10 px-2.5 ring-1 ring-white/12">
         <Search size={13} className="shrink-0 text-ink-faint" />
         <input
           value={shown}
@@ -165,10 +174,12 @@ function BookmarkPill({
   favorite,
   onOpen,
   onContextMenu,
+  glass = false,
 }: {
   favorite: Favorite;
   onOpen?: (url: string) => void;
   onContextMenu?: (event: MouseEvent) => void;
+  glass?: boolean;
 }) {
   const sources = bookmarkSources(favorite);
   const [index, setIndex] = useState(0);
@@ -180,7 +191,12 @@ function BookmarkPill({
       title={favorite.title || favorite.url}
       onClick={() => onOpen?.(favorite.url)}
       onContextMenu={onContextMenu}
-      className="relative flex aspect-square items-center justify-center rounded-lg bg-surface-2 transition-transform duration-200 ease-out hover:z-10 hover:scale-110 hover:bg-surface-3"
+      className={clsx(
+        'relative flex aspect-square items-center justify-center rounded-md transition-transform duration-200 ease-out hover:z-10 hover:scale-110',
+        glass
+          ? 'bg-white/10 ring-1 ring-white/12 hover:bg-white/16'
+          : 'bg-surface-2 hover:bg-surface-3',
+      )}
     >
       {src ? (
         <img
@@ -222,12 +238,12 @@ function BookmarkFolders({
       {sections.map((section) => {
         const open = opened[section.id] === true;
         return (
-          <div key={section.id} className="rounded-xl bg-white/[0.05] py-0.5">
+          <div key={section.id} className="rounded-md bg-white/[0.05] py-0.5">
             <button
               type="button"
               onClick={() => setOpened((current) => ({ ...current, [section.id]: !open }))}
               onContextMenu={(event) => onContextGroup?.(section.id, event)}
-              className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-[13px] text-ink"
+              className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-[13px] text-ink"
             >
               <Folder size={14} strokeWidth={1.75} className="shrink-0 text-ink-soft" />
               <span className="min-w-0 flex-1 truncate text-left">{section.name}</span>
@@ -245,7 +261,7 @@ function BookmarkFolders({
                   title={fav.title || fav.url}
                   onClick={() => onOpen?.(fav.url)}
                   onContextMenu={(event) => onContextFavorite?.(fav, event)}
-                  className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-[13px] text-ink-soft hover:bg-white/[0.06] hover:text-ink"
+                  className="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-left text-[13px] text-ink-soft hover:bg-white/[0.06] hover:text-ink"
                 >
                   <BookmarkMark favorite={fav} />
                   <span className="truncate">{fav.title || 'Bookmark'}</span>
@@ -262,6 +278,9 @@ interface Props {
   expanded: boolean;
   /** Covers the page instead of pushing it. */
   floating?: boolean;
+  width?: number;
+  locked?: boolean;
+  roundFrame?: boolean;
   workspaces: Record<WorkspaceId, WorkspaceState>;
   activeWorkspaceId: WorkspaceId;
   walletOpen?: boolean;
@@ -279,6 +298,16 @@ interface Props {
   onRenameGroup?: (id: string, name: string) => void;
   onMoveTab?: (id: string, index: number) => void;
   onTabContext?: (tabId: string, x: number, y: number) => void;
+  onToggleLock?: () => void;
+  onResize?: (width: number) => void;
+  onMenu?: () => void;
+  onDownloads?: () => void;
+  onExtensions?: (x: number, y: number) => void;
+  onAdblock?: (x: number, y: number) => void;
+  onBack?: () => void;
+  onForward?: () => void;
+  onReload?: () => void;
+  onStop?: () => void;
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
 }
@@ -286,6 +315,9 @@ interface Props {
 export function Sidebar({
   expanded,
   floating = false,
+  width = SIDEBAR_WIDTH,
+  locked = false,
+  roundFrame = false,
   workspaces,
   activeWorkspaceId,
   walletOpen = false,
@@ -303,10 +335,21 @@ export function Sidebar({
   onRenameGroup,
   onMoveTab,
   onTabContext,
+  onToggleLock,
+  onResize,
+  onMenu,
+  onDownloads,
+  onExtensions,
+  onAdblock,
+  onBack,
+  onForward,
+  onReload,
+  onStop,
   onMouseEnter,
   onMouseLeave,
 }: Props) {
   const [walletMounted, setWalletMounted] = useState(walletOpen);
+  const [resizing, setResizing] = useState(false);
   useEffect(() => {
     if (walletOpen) {
       setWalletMounted(true);
@@ -316,6 +359,7 @@ export function Sidebar({
     return () => window.clearTimeout(timer);
   }, [walletOpen]);
 
+  const panelWidth = Math.max(220, Math.min(420, Math.round(width)));
   const ws = workspaces[activeWorkspaceId];
   const activeTab = ws.tabs.find((tab) => tab.id === ws.activeTabId);
   const pills = favorites.filter((fav) => fav.url && !isHomeUrl(fav.url) && !fav.groupId).slice(0, 8);
@@ -360,33 +404,126 @@ export function Sidebar({
     };
   }, [bookmarkMenuOpen]);
 
+  useEffect(() => {
+    if (!resizing || !onResize) return;
+    const onMove = (event: globalThis.MouseEvent) => {
+      onResize(event.clientX);
+    };
+    const onUp = () => setResizing(false);
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [onResize, resizing]);
+
   return (
     <aside
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
+      data-kairo-sidebar=""
       className={clsx(
         'z-40 h-full shrink-0 overflow-hidden',
-        transparent ? 'sidebar-glass' : 'bg-surface-1',
+        transparent
+          ? // Round: Shell chrome-glass already frosts the strip — don't stack a second tint.
+            // Sharp: same recipe as the homepage search bar over the home art.
+            roundFrame
+            ? 'bg-transparent'
+            : 'bg-black/45 shadow-[0_20px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/12 backdrop-blur-2xl'
+          : 'bg-surface-1',
         floating ? 'absolute inset-y-0 left-0' : 'relative',
-        'transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
-        expanded ? 'w-[280px] border-r border-line-soft' : 'w-0 border-0',
+        !resizing && 'transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+        expanded
+          ? roundFrame
+            ? ''
+            : transparent
+              ? ''
+              : 'border-r border-line-soft'
+          : 'w-0 border-0',
       )}
+      style={expanded ? { width: panelWidth } : undefined}
       aria-hidden={!expanded}
     >
       <div
         className={clsx(
-          'flex h-full w-[280px] flex-col',
-          'transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+          'relative z-10 flex h-full flex-col',
+          !resizing && 'transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
           expanded ? 'translate-x-0' : '-translate-x-3',
         )}
+        style={{ width: panelWidth }}
       >
-        <div className="drag-region flex h-11 items-center border-b border-line-soft px-3">
-          <div className="no-drag flex items-center">
+        <div
+          className={clsx(
+            'drag-region flex h-11 items-center justify-between gap-1 px-2.5',
+            transparent ? 'border-b border-white/10' : 'border-b border-line-soft',
+          )}
+        >
+          <div className="no-drag flex min-w-0 items-center">
             <Logo className="h-[18px]" />
+          </div>
+          <div className="no-drag flex shrink-0 items-center gap-0.5">
+            {roundFrame && (
+              <>
+                <button
+                  type="button"
+                  title="Back"
+                  disabled={!activeTab?.canGoBack}
+                  onClick={onBack}
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-ink-faint hover:bg-white/10 hover:text-ink disabled:opacity-35 disabled:hover:bg-transparent"
+                >
+                  <ArrowLeft size={14} strokeWidth={1.75} />
+                </button>
+                <button
+                  type="button"
+                  title="Forward"
+                  disabled={!activeTab?.canGoForward}
+                  onClick={onForward}
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-ink-faint hover:bg-white/10 hover:text-ink disabled:opacity-35 disabled:hover:bg-transparent"
+                >
+                  <ArrowRight size={14} strokeWidth={1.75} />
+                </button>
+                <button
+                  type="button"
+                  title={activeTab?.isLoading ? 'Stop' : 'Reload'}
+                  onClick={activeTab?.isLoading ? onStop : onReload}
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-ink-faint hover:bg-white/10 hover:text-ink"
+                >
+                  <RotateCw
+                    size={13}
+                    strokeWidth={1.75}
+                    className={activeTab?.isLoading ? 'animate-spin' : undefined}
+                  />
+                </button>
+              </>
+            )}
+            {onToggleLock && (
+              <button
+                type="button"
+                title={locked ? 'Unlock sidebar' : 'Lock sidebar'}
+                onClick={onToggleLock}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-ink-faint hover:bg-white/10 hover:text-ink"
+              >
+                {locked ? (
+                  <Lock size={14} strokeWidth={1.75} />
+                ) : (
+                  <LockOpen size={14} strokeWidth={1.75} />
+                )}
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="no-drag flex gap-1 border-b border-line-soft px-2 py-2">
+        <div
+          className={clsx(
+            'no-drag flex gap-1 px-2 py-2',
+            transparent ? 'border-b border-white/10' : 'border-b border-line-soft',
+          )}
+        >
           {ORDER.map((id) => {
             const Icon = WORKSPACE_ICONS[id];
             const active = id === 'memecoins' ? walletOpen : !walletOpen && id === activeWorkspaceId;
@@ -397,10 +534,14 @@ export function Sidebar({
                 title={`${WORKSPACE_META[id].name} (⌘${ORDER.indexOf(id) + 1})`}
                 onClick={() => onSetWorkspace(id)}
                 className={clsx(
-                  'relative flex h-8 flex-1 items-center justify-center rounded-md transition-[transform,color] duration-200 ease-out hover:z-10 hover:scale-110',
-                  active
-                    ? 'bg-surface-3 text-ink'
-                    : 'text-ink-faint hover:bg-surface-2 hover:text-ink-soft',
+                  'relative flex h-8 flex-1 items-center justify-center rounded-md transition-[transform,color,background-color] duration-200 ease-out hover:z-10 hover:scale-110',
+                  transparent
+                    ? active
+                      ? 'bg-white/16 text-ink ring-1 ring-white/15'
+                      : 'text-ink-faint hover:bg-white/10 hover:text-ink'
+                    : active
+                      ? 'bg-surface-3 text-ink'
+                      : 'text-ink-faint hover:bg-surface-2 hover:text-ink-soft',
                 )}
               >
                 <Icon size={15} strokeWidth={1.75} />
@@ -438,6 +579,7 @@ export function Sidebar({
                 <BookmarkPill
                   key={fav.id}
                   favorite={fav}
+                  glass={transparent}
                   onOpen={onOpenBookmark}
                   onContextMenu={(event) => openBookmarkMenu('favorite', fav.id, event)}
                 />
@@ -525,9 +667,13 @@ export function Sidebar({
                   onTabContext?.(tab.id, event.clientX, event.clientY);
                 }}
                 className={clsx(
-                  'group relative flex h-8 cursor-grab items-center rounded-lg px-2 active:cursor-grabbing',
+                  'group relative flex h-8 cursor-grab items-center rounded-md px-2 active:cursor-grabbing',
                   'transition-colors',
-                  active ? 'bg-white/[0.12] text-ink' : 'text-ink-soft hover:bg-white/[0.06]',
+                  active
+                    ? transparent
+                      ? 'bg-white/16 text-ink ring-1 ring-white/12'
+                      : 'bg-white/[0.12] text-ink'
+                    : 'text-ink-soft hover:bg-white/10',
                   secondary && !active && 'ring-1 ring-white/15',
                   tab.hibernated && 'opacity-50',
                   dropping && tabDrop?.after && 'border-b border-ink/70',
@@ -560,15 +706,86 @@ export function Sidebar({
           <button
             type="button"
             onClick={onNewTab}
-            className="mt-1 flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-[13px] text-ink-soft transition-colors hover:bg-white/[0.06] hover:text-ink"
+            className="mt-1 flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-[13px] text-ink-soft transition-colors hover:bg-white/[0.06] hover:text-ink"
           >
             <Plus size={15} strokeWidth={1.75} />
             New Tab
           </button>
         </div>
-        <FrameMeter />
+        {roundFrame ? (
+          <div
+            className={clsx(
+              'no-drag flex items-center gap-0.5 px-2 py-1.5',
+              transparent ? 'border-t border-white/10' : 'border-t border-line-soft',
+            )}
+          >
+            {onExtensions && (
+              <button
+                type="button"
+                title="Extensions"
+                onClick={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  // Round chrome sits at the bottom — open popups upward.
+                  onExtensions(Math.round(rect.left), Math.round(rect.top - 6));
+                }}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-ink-faint hover:bg-white/10 hover:text-ink"
+              >
+                <Puzzle size={14} strokeWidth={1.75} />
+              </button>
+            )}
+            {onAdblock && (
+              <button
+                type="button"
+                title="KairoAdBlocker"
+                onClick={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  onAdblock(Math.round(rect.left), Math.round(rect.top - 6));
+                }}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-ink-faint hover:bg-white/10 hover:text-ink"
+              >
+                <Shield size={14} strokeWidth={1.75} />
+              </button>
+            )}
+            {onDownloads && (
+              <button
+                type="button"
+                title="Downloads"
+                data-downloads-anchor=""
+                onClick={onDownloads}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-ink-faint hover:bg-white/10 hover:text-ink"
+              >
+                <Download size={14} strokeWidth={1.75} />
+              </button>
+            )}
+            {onMenu && (
+              <button
+                type="button"
+                title="Menu"
+                data-menu-anchor=""
+                onClick={onMenu}
+                className="ml-auto flex h-7 w-7 items-center justify-center rounded-md text-ink-faint hover:bg-white/10 hover:text-ink"
+              >
+                <Menu size={15} strokeWidth={1.75} />
+              </button>
+            )}
+          </div>
+        ) : (
+          <FrameMeter />
+        )}
         <PriceStack onOpen={onOpenBookmark} showPrices={cryptoPrices} />
           </>
+        )}
+        {onResize && expanded && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            title="Resize sidebar"
+            onMouseDown={(event) => {
+              event.preventDefault();
+              setResizing(true);
+            }}
+            className="absolute inset-y-0 -right-1 z-20 w-2 cursor-col-resize bg-transparent"
+          />
         )}
       </div>
       {bookmarkMenu &&

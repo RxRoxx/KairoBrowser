@@ -166,10 +166,26 @@ const THEME_VARS = [
   '--color-accent-glow',
 ];
 
-function pushNativeChrome(surface0: string, surface1: string): void {
+/** Matches `--kairo-frame-inset` when Round is on in Customize. Gap around the page card. */
+export const ROUND_FRAME_INSET = 10;
+/** Matches `--kairo-frame-radius` when Round is on in Customize. */
+export const ROUND_FRAME_RADIUS = 16;
+
+function windowTransparent(): boolean {
+  return document.documentElement.dataset.transparent === '1';
+}
+
+function pushNativeChrome(surface0: string, surface1: string, frameInset = 0): void {
+  const glass = windowTransparent();
   void import('./services/ipc').then(({ getApi }) => {
-    void getApi().setChromeColor(surface0, surface1);
+    void getApi().setChromeColor(surface0, surface1, frameInset, glass);
   });
+}
+
+/** Keep Customize → Transparent in sync with the native window + CSS. */
+export function setWindowTransparent(on: boolean): void {
+  document.documentElement.dataset.transparent = on ? '1' : '0';
+  applyTheme(state);
 }
 
 export function inkOn(accent: string): string {
@@ -192,10 +208,13 @@ function inkColors(accent: string): { ink: string; soft: string; faint: string }
 
 export function applyTheme(theme: ThemeState): void {
   document.documentElement.dataset.corners = theme.corners === 'round' ? 'round' : 'sharp';
+  const frameInset = theme.corners === 'round' ? ROUND_FRAME_INSET : 0;
   const accent = theme.mode === 'default' ? null : theme.accent;
   if (!accent || accent.toLowerCase() === '#ffffff') {
     clearPaint(THEME_VARS);
-    pushNativeChrome(GRAY_SURFACE_0, GRAY_SURFACE_1);
+    // Round gutters / radius cutouts use chrome (surface-1), not pure black.
+    const chrome = frameInset > 0 ? GRAY_SURFACE_1 : GRAY_SURFACE_0;
+    pushNativeChrome(chrome, GRAY_SURFACE_1, frameInset);
     return;
   }
 
@@ -225,7 +244,8 @@ export function applyTheme(theme: ThemeState): void {
     '--color-accent-glow',
     rgb ? `rgb(${rgb.r} ${rgb.g} ${rgb.b} / 0.24)` : 'rgb(255 255 255 / 0.14)',
   );
-  pushNativeChrome(surface0, surface1);
+  // Window bg fills Round gutters + page corner cutouts — match theme chrome.
+  pushNativeChrome(frameInset > 0 ? surface1 : surface0, surface1, frameInset);
 }
 
 window.addEventListener('storage', (event) => {

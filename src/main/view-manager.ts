@@ -16,7 +16,12 @@ import path from 'node:path';
 import { attachNavigationGuards, getSecureWebPreferences } from './security';
 import { armWebStore, chromeUserAgent, claimWebStoreNavigation, ensureWebStore, finishWebStore, injectWebStore, isGoogleSignIn, isWebStore, presentFor, presentGoogle, releaseIdentity, releaseWebStore, userAgentFor } from './webstore';
 import { raiseChromeOverlay } from './chrome-overlay';
-import { completeExtensionRedirect, raiseExtensionAuth, raiseExtensionPopup } from './extension-popup';
+import {
+  completeExtensionRedirect,
+  raiseExtensionAuth,
+  raiseExtensionPopup,
+  raiseExtensionSidePanel,
+} from './extension-popup';
 import { syncExtensionPage } from './extensions';
 import { publishExtensionHost, publishExtensionHostNow } from './extension-host';
 import { noteSidebarPointer, raiseSidebarOverlay } from './sidebar-overlay';
@@ -207,6 +212,9 @@ export class ViewManager {
   private discardTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private mru: string[] = [];
   private pageLoading = new Map<string, boolean>();
+  /** Clips guest pages to the Round card; 0 = sharp. */
+  private frameRadius = 0;
+  private frameInset = 0;
   constructor(private ses: Session = session.defaultSession) {
     ipcMain.on(IpcChannels.GUEST_MEDIA, (event, live: unknown) => {
       const tabId = this.tabIdForWebContents(event.sender);
@@ -232,6 +240,15 @@ export class ViewManager {
 
   attachWindow(win: BrowserWindow): void {
     this.window = win;
+  }
+
+  /** Match Customize → Round: clip page views to the card corners. */
+  setFrameChrome(inset: number, radius: number): void {
+    this.frameInset = Math.max(0, Math.round(inset));
+    this.frameRadius = Math.max(0, Math.round(radius));
+    for (const managed of this.views.values()) {
+      this.applyFrameRadius(managed.view, managed.view.getBounds());
+    }
   }
 
   setUpdateListener(listener: TabUpdateListener): void {
@@ -270,6 +287,7 @@ export class ViewManager {
     });
 
     view.setBackgroundColor('#ffffff');
+    view.setBorderRadius(this.frameRadius);
     view.webContents.setUserAgent(chromeUserAgent());
     armWebStore(view.webContents, url);
     attachNavigationGuards(view.webContents);
@@ -620,6 +638,7 @@ export class ViewManager {
         this.views.get(id)?.view.setVisible(false);
       }
       raiseExtensionPopup(this.window);
+      raiseExtensionSidePanel(this.window);
       publishExtensionHost();
       return;
     }
@@ -659,6 +678,7 @@ export class ViewManager {
     raiseSidebarOverlay(this.window);
     raiseChromeOverlay(this.window);
     raiseExtensionPopup(this.window);
+    raiseExtensionSidePanel(this.window);
     raiseExtensionAuth(this.window);
     publishExtensionHost();
   }
@@ -892,6 +912,12 @@ export class ViewManager {
       height: Math.max(0, Math.round(bounds.height)),
     };
     managed.view.setBounds(rect);
+    this.applyFrameRadius(managed.view, rect);
+  }
+
+  /** Round page card: always clip guest corners to the floating card radius. */
+  private applyFrameRadius(view: WebContentsView, _bounds: { x: number }): void {
+    view.setBorderRadius(this.frameRadius > 0 ? this.frameRadius : 0);
   }
 
   private bindViewEvents(tabId: string, view: WebContentsView): void {

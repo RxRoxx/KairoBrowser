@@ -8,7 +8,10 @@ import { formatCompact, loadQuotes, QUOTE_SYMBOLS, type Quote } from '../../serv
 import { CoinMark, QuoteCard } from './QuoteCard';
 
 const X_URL = 'https://x.com/KairoOsBrowser';
-const SITE_URL = 'https://kairoos.com';
+const SITE_URL = 'https://kairobrowser.xyz';
+const IN_OVERLAY_PANEL =
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('panel') === 'sidebar';
 
 const EMPTY: Quote[] = QUOTE_SYMBOLS.map((symbol) => ({
   symbol,
@@ -68,12 +71,16 @@ export function PriceStack({
     if (timer.current !== null) window.clearTimeout(timer.current);
   }, []);
 
+  // Overlay sidebar talks to Shell via IPC. Inline glass sidebar lives in Shell,
+  // and main drops SIDEBAR_ACTION from the same webContents — use a local portal.
+  const remoteQuote = electron && IN_OVERLAY_PANEL;
+
   const show = (symbol: QuoteSymbol) => {
     if (timer.current !== null) window.clearTimeout(timer.current);
     const rect = stackRef.current?.getBoundingClientRect();
     if (rect) setBox({ left: rect.right - 6, bottom: window.innerHeight - rect.bottom });
     setHover(symbol);
-    if (electron) {
+    if (remoteQuote) {
       const place = stackRef.current?.getBoundingClientRect();
       getApi().sendSidebarAction({
         type: 'quote',
@@ -85,13 +92,13 @@ export function PriceStack({
   };
 
   const openLink = (url: string) => {
-    if (electron) getApi().sendSidebarAction({ type: 'open-url', url });
-    else if (onOpen) onOpen(url);
+    if (onOpen) onOpen(url);
+    else if (remoteQuote) getApi().sendSidebarAction({ type: 'open-url', url });
     else window.open(url, '_blank', 'noopener');
   };
 
   const hide = () => {
-    if (electron) {
+    if (remoteQuote) {
       getApi().sendSidebarAction({ type: 'quote-close' });
       setHover(null);
       return;
@@ -100,7 +107,7 @@ export function PriceStack({
   };
 
   const card =
-    !electron && hover && box
+    !remoteQuote && hover && box
       ? createPortal(
           <div className="fixed z-[80]" style={{ left: box.left, bottom: box.bottom }}>
             <QuoteCard
@@ -126,7 +133,7 @@ export function PriceStack({
           type="button"
           title={X_URL}
           onClick={() => openLink(X_URL)}
-          className="flex h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-[11px] text-ink-soft hover:bg-surface-2 hover:text-ink"
+          className="flex h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-[11px] text-ink-soft hover:bg-white/10 hover:text-ink"
         >
           <XMark />
           <span className="truncate">KairoBrowser</span>
@@ -135,7 +142,7 @@ export function PriceStack({
           type="button"
           title={SITE_URL}
           onClick={() => openLink(SITE_URL)}
-          className="flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[11px] text-ink-soft hover:bg-surface-2 hover:text-ink"
+          className="flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[11px] text-ink-soft hover:bg-white/10 hover:text-ink"
         >
           <Globe size={11} strokeWidth={1.75} />
           Site
@@ -155,7 +162,7 @@ export function PriceStack({
             onMouseEnter={() => show(quote.symbol)}
             className={clsx(
               'flex w-full flex-col gap-0.5 rounded-md px-1.5 py-1 text-left',
-              hover === quote.symbol ? 'bg-surface-3' : 'hover:bg-surface-2',
+              hover === quote.symbol ? 'bg-white/16 ring-1 ring-white/12' : 'hover:bg-white/10',
             )}
           >
             <span className="flex items-center gap-2">

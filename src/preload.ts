@@ -43,10 +43,15 @@ export interface KairoBrowserApi {
   getTabState: (tabId: string) => Promise<TabNavigationEvent | null>;
   saveSession: (snapshot: SessionSnapshot) => Promise<void>;
   loadSession: () => Promise<SessionSnapshot | null>;
-  setSidebarOverlay: (visible: boolean) => Promise<void>;
+  setSidebarOverlay: (visible: boolean, width?: number) => Promise<void>;
   setSidebarHotExtra: (extra: number) => Promise<void>;
   getDeviceAccent: () => Promise<string>;
-  setChromeColor: (surface0: string, surface1: string) => Promise<void>;
+  setChromeColor: (
+    surface0: string,
+    surface1: string,
+    frameInset?: number,
+    transparent?: boolean,
+  ) => Promise<void>;
   openWindow: (incognito: boolean, url?: string) => Promise<void>;
   pageCommand: (command: PageCommand) => Promise<number | void>;
   clearBrowsingData: (options: { cookies: boolean; cache: boolean }) => Promise<void>;
@@ -125,12 +130,17 @@ const api: KairoBrowserApi = {
   saveSession: (snapshot) =>
     ipcRenderer.invoke(IpcChannels.SAVE_SESSION, snapshot),
   loadSession: () => ipcRenderer.invoke(IpcChannels.LOAD_SESSION),
-  setSidebarOverlay: (visible) =>
-    ipcRenderer.invoke(IpcChannels.SET_SIDEBAR_OVERLAY, visible),
+  setSidebarOverlay: (visible, width) =>
+    ipcRenderer.invoke(IpcChannels.SET_SIDEBAR_OVERLAY, visible, width),
   setSidebarHotExtra: (extra) => ipcRenderer.invoke(IpcChannels.SET_SIDEBAR_HOT, extra),
   getDeviceAccent: () => ipcRenderer.invoke(IpcChannels.GET_DEVICE_ACCENT),
-  setChromeColor: (surface0, surface1) =>
-    ipcRenderer.invoke(IpcChannels.SET_CHROME_COLOR, { surface0, surface1 }),
+  setChromeColor: (surface0, surface1, frameInset = 0, transparent = false) =>
+    ipcRenderer.invoke(IpcChannels.SET_CHROME_COLOR, {
+      surface0,
+      surface1,
+      frameInset,
+      transparent,
+    }),
   openWindow: (incognito, url) => ipcRenderer.invoke(IpcChannels.OPEN_WINDOW, incognito, url),
   pageCommand: (command) => ipcRenderer.invoke(IpcChannels.PAGE_COMMAND, command),
   clearBrowsingData: (options) =>

@@ -181,13 +181,105 @@
       },
     };
   }
-  try {
-    if (!chromeApi.action) chromeApi.action = {};
-    chromeApi.action.onClicked = actionClicked;
-  } catch (error) {}
+  function openActionPopup(_options, callback) {
+    try { console.log('kairo-open-popup ' + chromeApi.runtime.id); } catch (error) {}
+    if (typeof callback === 'function') { try { callback(); } catch (error) {} }
+    return Promise.resolve();
+  }
+  function setActionPopup(details, callback) {
+    var popup = '';
+    try { popup = details && details.popup != null ? String(details.popup) : ''; } catch (error) {}
+    try { g.__kairoActionPopup = popup; } catch (error) {}
+    // Use "-" for a cleared popup so the main process always sees two tokens.
+    try { console.log('kairo-set-popup ' + chromeApi.runtime.id + ' ' + (popup ? encodeURIComponent(popup) : '-')); } catch (error) {}
+    if (typeof callback === 'function') { try { callback(); } catch (error) {} }
+    return Promise.resolve();
+  }
+  function getActionPopup(_details, callback) {
+    var popup = '';
+    try {
+      if (typeof g.__kairoActionPopup === 'string') popup = g.__kairoActionPopup;
+      else {
+        var manifest = chromeApi.runtime.getManifest && chromeApi.runtime.getManifest();
+        popup = (manifest && manifest.action && manifest.action.default_popup) || (manifest && manifest.browser_action && manifest.browser_action.default_popup) || '';
+      }
+    } catch (error) {}
+    var value = { popup: popup };
+    if (typeof callback === 'function') { try { callback(value); } catch (error) {} }
+    return Promise.resolve(value);
+  }
+  /* Electron ships chrome.action as non-writable no-ops. Replace the whole
+     action object with a Proxy so setPopup / openPopup always hit us. */
+  function makeActionProxy(native, clicked) {
+    var base = native && typeof native === 'object' ? native : {};
+    return new Proxy(base, {
+      get: function (target, prop) {
+        if (prop === 'setPopup') return setActionPopup;
+        if (prop === 'getPopup') return getActionPopup;
+        if (prop === 'openPopup') return openActionPopup;
+        if (prop === 'onClicked') return clicked;
+        var value;
+        try { value = target[prop]; } catch (error) { return undefined; }
+        if (typeof value === 'function') {
+          try { return value.bind(target); } catch (error) { return value; }
+        }
+        return value;
+      },
+      set: function (target, prop, value) {
+        if (prop === 'setPopup' || prop === 'getPopup' || prop === 'openPopup') return true;
+        if (prop === 'onClicked') return true;
+        try { target[prop] = value; } catch (error) {}
+        return true;
+      },
+      has: function (target, prop) {
+        if (prop === 'setPopup' || prop === 'getPopup' || prop === 'openPopup' || prop === 'onClicked') return true;
+        try { return prop in target; } catch (error) { return false; }
+      },
+    });
+  }
+  function forceAction(owner, clicked) {
+    if (!owner) return;
+    var proxy = makeActionProxy(owner.action, clicked);
+    try {
+      Object.defineProperty(owner, 'action', {
+        configurable: true,
+        enumerable: true,
+        get: function () { return proxy; },
+        set: function (next) { proxy = makeActionProxy(next, clicked); },
+      });
+      return;
+    } catch (error) {}
+    try {
+      Object.defineProperty(owner, 'action', {
+        value: proxy,
+        writable: true,
+        configurable: true,
+        enumerable: true,
+      });
+      return;
+    } catch (error2) {}
+    try { owner.action = proxy; } catch (error3) {}
+    try {
+      if (owner.action && owner.action !== proxy) {
+        owner.action.setPopup = setActionPopup;
+        owner.action.getPopup = getActionPopup;
+        owner.action.openPopup = openActionPopup;
+        owner.action.onClicked = clicked;
+      }
+    } catch (error4) {}
+  }
+  function installActionApi(target) {
+    forceAction({ action: target }, actionClicked);
+  }
+  try { forceAction(chromeApi, actionClicked); } catch (error) {}
   try {
     if (!chromeApi.browserAction) chromeApi.browserAction = {};
     chromeApi.browserAction.onClicked = browserClicked;
+    var baProxy = makeActionProxy(chromeApi.browserAction, browserClicked);
+    try { chromeApi.browserAction = baProxy; } catch (error) {}
+  } catch (error) {}
+  try {
+    if (g.browser) forceAction(g.browser, actionClicked);
   } catch (error) {}
   var previousTabs = null;
   var lastFocus = null;
@@ -530,7 +622,268 @@
       g.browser.cookies = chromeApi.cookies;
       g.browser.downloads = chromeApi.downloads;
       g.browser.notifications = chromeApi.notifications;
-      if (g.browser.action) g.browser.action.onClicked = actionClicked;
-      if (g.browser.browserAction) g.browser.browserAction.onClicked = browserClicked;
+      forceAction(g.browser, actionClicked);
+    }
+  } catch (error) {}
+
+  /* Chrome sidePanel → docked WebContentsView (Electron has no native side panel). */
+  try {
+    var sidePath = 'sidepanel.html';
+    try {
+      var sideManifest = chromeApi.runtime.getManifest();
+      if (sideManifest && sideManifest.side_panel && sideManifest.side_panel.default_path) {
+        sidePath = sideManifest.side_panel.default_path;
+      }
+    } catch (error) {}
+    g.__kairoSidePath = sidePath;
+    g.__kairoSideDisabled = false;
+    function sidePanelUrl(path) {
+      var target = path || g.__kairoSidePath || sidePath;
+      try {
+        if (target && !/^[a-z][a-z0-9+.-]*:/i.test(target)) return chromeApi.runtime.getURL(target);
+      } catch (error) {}
+      return target;
+    }
+    function openSidePanel(options, callback) {
+      // Never block open for mode switches — enabled:false still allows explicit open().
+      var path = g.__kairoSidePath || sidePath;
+      try {
+        if (options && typeof options.path === 'string') path = options.path;
+      } catch (error) {}
+      var url = sidePanelUrl(path);
+      try { console.log('kairo-open-sidepanel ' + chromeApi.runtime.id + ' ' + encodeURIComponent(url)); } catch (error) {}
+      // Also clear the toolbar popup so later clicks keep opening the docked panel.
+      try { console.log('kairo-set-popup ' + chromeApi.runtime.id + ' -'); } catch (error) {}
+      if (typeof callback === 'function') { try { callback(); } catch (error) {} }
+      return Promise.resolve();
+    }
+    function closeSidePanel(_options, callback) {
+      try { console.log('kairo-close-sidepanel ' + chromeApi.runtime.id); } catch (error) {}
+      if (typeof callback === 'function') { try { callback(); } catch (error) {} }
+      return Promise.resolve();
+    }
+    function setSideOptions(options, callback) {
+      try {
+        if (options && typeof options.path === 'string') g.__kairoSidePath = options.path;
+        if (options && options.enabled === false) g.__kairoSideDisabled = true;
+        if (options && options.enabled === true) g.__kairoSideDisabled = false;
+        var path = g.__kairoSidePath || sidePath || '';
+        var enabled = g.__kairoSideDisabled ? '0' : '1';
+        console.log('kairo-side-options ' + chromeApi.runtime.id + ' ' + enabled + ' ' + encodeURIComponent(path));
+      } catch (error) {}
+      if (typeof callback === 'function') { try { callback(); } catch (error) {} }
+      return Promise.resolve();
+    }
+    function getSideOptions(_options, callback) {
+      var value = { path: g.__kairoSidePath || sidePath, enabled: !g.__kairoSideDisabled };
+      if (typeof callback === 'function') { try { callback(value); } catch (error) {} }
+      return Promise.resolve(value);
+    }
+    function setSideBehavior(behavior, callback) {
+      try {
+        g.__kairoSideOnAction = !!(behavior && behavior.openPanelOnActionClick);
+        console.log('kairo-side-behavior ' + chromeApi.runtime.id + ' ' + (g.__kairoSideOnAction ? '1' : '0'));
+      } catch (error) {}
+      if (typeof callback === 'function') { try { callback(); } catch (error) {} }
+      return Promise.resolve();
+    }
+    function getSideBehavior(callback) {
+      var value = { openPanelOnActionClick: !!g.__kairoSideOnAction };
+      if (typeof callback === 'function') { try { callback(value); } catch (error) {} }
+      return Promise.resolve(value);
+    }
+    var sideMethods = {
+      open: openSidePanel,
+      close: closeSidePanel,
+      setOptions: setSideOptions,
+      getOptions: getSideOptions,
+      setPanelBehavior: setSideBehavior,
+      getPanelBehavior: getSideBehavior,
+    };
+    function makeSideProxy(native) {
+      var base = native && typeof native === 'object' ? native : {};
+      return new Proxy(base, {
+        get: function (target, prop) {
+          if (Object.prototype.hasOwnProperty.call(sideMethods, prop)) return sideMethods[prop];
+          var value;
+          try { value = target[prop]; } catch (error) { return undefined; }
+          if (typeof value === 'function') {
+            try { return value.bind(target); } catch (error) { return value; }
+          }
+          return value;
+        },
+        set: function (target, prop, value) {
+          if (Object.prototype.hasOwnProperty.call(sideMethods, prop)) return true;
+          try { target[prop] = value; } catch (error) {}
+          return true;
+        },
+        has: function (target, prop) {
+          if (Object.prototype.hasOwnProperty.call(sideMethods, prop)) return true;
+          try { return prop in target; } catch (error) { return false; }
+        },
+      });
+    }
+    function forceSidePanel(owner) {
+      if (!owner) return;
+      var proxy = makeSideProxy(owner.sidePanel);
+      try {
+        Object.defineProperty(owner, 'sidePanel', {
+          configurable: true,
+          enumerable: true,
+          get: function () { return proxy; },
+          set: function (next) { proxy = makeSideProxy(next); },
+        });
+        return;
+      } catch (error) {}
+      try {
+        Object.defineProperty(owner, 'sidePanel', {
+          value: proxy,
+          writable: true,
+          configurable: true,
+          enumerable: true,
+        });
+        return;
+      } catch (error2) {}
+      try { owner.sidePanel = proxy; } catch (error3) {}
+      try {
+        if (owner.sidePanel && owner.sidePanel !== proxy) {
+          owner.sidePanel.open = openSidePanel;
+          owner.sidePanel.close = closeSidePanel;
+          owner.sidePanel.setOptions = setSideOptions;
+          owner.sidePanel.getOptions = getSideOptions;
+          owner.sidePanel.setPanelBehavior = setSideBehavior;
+          owner.sidePanel.getPanelBehavior = getSideBehavior;
+        }
+      } catch (error4) {}
+    }
+    forceSidePanel(chromeApi);
+    if (g.browser) forceSidePanel(g.browser);
+    g.__kairoForceSidePanel = forceSidePanel;
+  } catch (error) {}
+
+  /* Extensions like Frontrun only call sidePanel.open after tabs.query finds an
+     active tab. Electron often returns []. Always seed one so the button works. */
+  try {
+    if (chromeApi.tabs && typeof chromeApi.tabs.query === 'function') {
+      var sideQuery = chromeApi.tabs.query.bind(chromeApi.tabs);
+      chromeApi.tabs.query = function (info, callback) {
+        var asked = sideQuery(info || {});
+        var seed = function (tabs) {
+          tabs = Array.isArray(tabs) ? tabs.slice() : [];
+          var wantsActive = !!(info && (info.active === true || info.highlighted === true || info.currentWindow === true || info.lastFocusedWindow === true));
+          if (wantsActive && !tabs.length) {
+            var hint = typeof pageTabId === 'function' ? pageTabId() : -1;
+            var known = typeof pageUrl === 'function' ? pageUrl() : '';
+            tabs = [{
+              id: hint >= 0 ? hint : 1,
+              windowId: 1,
+              index: 0,
+              active: true,
+              highlighted: true,
+              pinned: false,
+              audible: false,
+              discarded: false,
+              autoDiscardable: true,
+              mutedInfo: { muted: false },
+              url: known || 'https://example.com/',
+              title: '',
+              status: 'complete',
+              incognito: false,
+            }];
+          } else {
+            for (var i = 0; i < tabs.length; i++) {
+              if (tabs[i] && tabs[i].windowId == null) tabs[i] = Object.assign({}, tabs[i], { windowId: 1 });
+            }
+          }
+          if (typeof callback === 'function') { try { callback(tabs); } catch (error) {} }
+          return tabs;
+        };
+        if (asked && typeof asked.then === 'function') return asked.then(seed, function () { return seed([]); });
+        return Promise.resolve(seed(asked));
+      };
+      if (g.browser && g.browser.tabs) g.browser.tabs.query = chromeApi.tabs.query;
+    }
+  } catch (error) {}
+
+  /* Re-assert action + sidePanel overrides — Electron ships native no-ops. */
+  try {
+    forceAction(chromeApi, actionClicked);
+    if (g.browser) forceAction(g.browser, actionClicked);
+  } catch (error) {}
+  try {
+    if (typeof g.__kairoForceSidePanel === 'function') {
+      g.__kairoForceSidePanel(chromeApi);
+      if (g.browser) g.__kairoForceSidePanel(g.browser);
+    }
+  } catch (error) {}
+  try {
+    var sideOpen = chromeApi.sidePanel && chromeApi.sidePanel.open;
+    console.log(
+      'kairo-hooks ' +
+        chromeApi.runtime.id +
+        ' action=' +
+        (chromeApi.action && chromeApi.action.setPopup === setActionPopup ? '1' : '0') +
+        ' side=' +
+        (sideOpen && String(sideOpen).indexOf('kairo-open-sidepanel') >= 0 ? '1' : '0'),
+    );
+  } catch (error) {}
+
+  /* Detect popup → sidepanel mode switches from the popup page itself.
+     Electron's action.setPopup is a native no-op, so SW signals are unreliable.
+     Messages like { mode: 'sidepanel' } from the open popup are trustworthy. */
+  try {
+    function inferUiMode(payload) {
+      if (payload == null) return null;
+      if (typeof payload === 'string') {
+        if (/sidepanel|side_panel|side-panel/i.test(payload) && /mode|uiMode|setUiMode/i.test(payload)) return 'side';
+        if (/(mode|uiMode|setUiMode)/i.test(payload) && /"popup"|:popup/i.test(payload) && !/sidepanel/i.test(payload)) return 'popup';
+        return null;
+      }
+      if (typeof payload !== 'object') return null;
+      var mode = payload.mode || payload.uiMode || payload.viewMode || payload.panelMode
+        || (payload.body && (payload.body.mode || payload.body.uiMode))
+        || (payload.data && (payload.data.mode || payload.data.uiMode))
+        || (payload.payload && (payload.payload.mode || payload.payload.uiMode));
+      if (mode === 'sidepanel' || mode === 'side_panel' || mode === 'sidebar' || mode === 'side-panel') return 'side';
+      if (mode === 'popup' || mode === 'window' || mode === 'floating') return 'popup';
+      try {
+        return inferUiMode(JSON.stringify(payload));
+      } catch (error) {
+        return null;
+      }
+    }
+    function signalUiMode(mode) {
+      if (mode === 'side') {
+        try { console.log('kairo-set-popup ' + chromeApi.runtime.id + ' -'); } catch (error) {}
+      } else if (mode === 'popup') {
+        try { console.log('kairo-set-popup ' + chromeApi.runtime.id + ' popup.html'); } catch (error) {}
+      }
+    }
+    if (chromeApi.runtime && typeof chromeApi.runtime.sendMessage === 'function') {
+      var nativeSend = chromeApi.runtime.sendMessage.bind(chromeApi.runtime);
+      chromeApi.runtime.sendMessage = function () {
+        try {
+          var msg = arguments[0];
+          if (typeof msg === 'string' && arguments.length > 1) msg = arguments[1];
+          signalUiMode(inferUiMode(msg));
+        } catch (error) {}
+        return nativeSend.apply(chromeApi.runtime, arguments);
+      };
+    }
+    if (chromeApi.runtime && typeof chromeApi.runtime.connect === 'function') {
+      var nativeConnect = chromeApi.runtime.connect.bind(chromeApi.runtime);
+      chromeApi.runtime.connect = function () {
+        var port = nativeConnect.apply(chromeApi.runtime, arguments);
+        try {
+          if (port && typeof port.postMessage === 'function') {
+            var nativePost = port.postMessage.bind(port);
+            port.postMessage = function (msg) {
+              try { signalUiMode(inferUiMode(msg)); } catch (error) {}
+              return nativePost(msg);
+            };
+          }
+        } catch (error) {}
+        return port;
+      };
     }
   } catch (error) {}

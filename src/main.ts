@@ -18,7 +18,12 @@ import {
   wireViewEvents,
 } from './main/ipc-handlers';
 import { hardenSession } from './main/security';
-import { closeExtensionPopup, extensionPopupContains } from './main/extension-popup';
+import {
+  closeExtensionPopup,
+  closeExtensionSidePanel,
+  extensionPopupContains,
+  extensionSidePanelContains,
+} from './main/extension-popup';
 import { ensureDefaultExtensions, loadExtensionsInto, restoreExtensions } from './main/extensions';
 import { installExtensionActions } from './main/extension-actions';
 import { installExtensionHost } from './main/extension-host';
@@ -140,6 +145,7 @@ async function openWindow(incognito = false, fresh = false, openUrl?: string): P
     if (mouse.type !== 'mouseDown' || win.isDestroyed()) return;
     if (chromeOverlayContains(win, mouse.x, mouse.y)) return;
     if (extensionPopupContains(win, mouse.x, mouse.y)) return;
+    if (extensionSidePanelContains(win, mouse.x, mouse.y)) return;
     closeExtensionPopup();
     win.webContents.send(IpcChannels.CHROME_DISMISS);
   });
@@ -151,6 +157,7 @@ async function openWindow(incognito = false, fresh = false, openUrl?: string): P
   win.on('closed', () => {
     stopEdge();
     closeExtensionPopup();
+    closeExtensionSidePanel();
     views.destroyAll();
     detachSidebarOverlay(win);
     detachChromeOverlay(win);

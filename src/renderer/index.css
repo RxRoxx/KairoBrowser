@@ -27,15 +27,33 @@
   --color-warn: #f0b429;
 }
 
+html {
+  --kairo-frame-inset: 0px;
+  --kairo-frame-radius: 0px;
+}
+
 html[data-corners='round'] {
-  --radius-xs: 0.375rem;
-  --radius-sm: 0.5rem;
-  --radius-md: 0.75rem;
-  --radius-lg: 1rem;
-  --radius-xl: 1.25rem;
-  --radius-2xl: 1.5rem;
-  --radius-3xl: 1.75rem;
-  --radius-4xl: 2rem;
+  --kairo-frame-inset: 10px;
+  --kairo-frame-radius: 16px;
+}
+
+/* Round: sidebar stays flush chrome; the page card carries the radius. */
+html[data-corners='round'] [data-kairo-sidebar] {
+  border-radius: 0;
+}
+
+/* Round gutters match theme chrome (not pure black). */
+html[data-corners='round'],
+html[data-corners='round'] body,
+html[data-corners='round'] #root {
+  background: var(--color-surface-1);
+}
+
+/* Customize → Transparent: show the desktop through chrome / gutters. */
+html[data-transparent='1'],
+html[data-transparent='1'] body,
+html[data-transparent='1'] #root {
+  background: transparent !important;
 }
 
 @layer base {
@@ -122,8 +140,16 @@ html[data-corners='round'] {
     background: var(--color-surface-1);
   }
 
-  .sidebar-glass {
-    background: var(--color-surface-1);
+  /* Match homepage search bar: bg-black/45 + backdrop-blur-2xl + ring-white/12. */
+  .sidebar-glass,
+  .chrome-glass,
+  html[data-transparent='1'] .chrome-blur {
+    background: rgb(0 0 0 / 0.45);
+    backdrop-filter: blur(40px);
+    -webkit-backdrop-filter: blur(40px);
+    box-shadow:
+      0 20px 60px rgb(0 0 0 / 0.45),
+      inset 0 0 0 1px rgb(255 255 255 / 0.12);
   }
 
   .load-shine {

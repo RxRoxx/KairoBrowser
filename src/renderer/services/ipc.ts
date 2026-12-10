@@ -22,10 +22,10 @@ const stub: KairoBrowserApi = {
   getTabState: async () => null,
   saveSession: async () => undefined,
   loadSession: async () => null,
-  setSidebarOverlay: async () => undefined,
+  setSidebarOverlay: async (_visible, _width) => undefined,
   setSidebarHotExtra: async () => undefined,
   getDeviceAccent: async () => '#d09db0',
-  setChromeColor: async () => undefined,
+  setChromeColor: async (_surface0, _surface1, _frameInset, _transparent) => undefined,
   openWindow: async (incognito, openUrl) => {
     const url = new URL(window.location.href);
     if (incognito) {

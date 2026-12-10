@@ -1,7 +1,17 @@
-import { Check, ImagePlus, Monitor, Palette, Search, X } from 'lucide-react';
-import { memo, useEffect, useRef, useState } from 'react';
+import {
+  ArrowUp,
+  Check,
+  Clock3,
+  Globe2,
+  ImagePlus,
+  Monitor,
+  Palette,
+  Search,
+  Shield,
+  X,
+} from 'lucide-react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { parseAddressBarInput } from '../../../shared/address';
-import { Logo } from '../common/Logo';
 import {
   HOME_BACKGROUNDS,
   clearHomeBackground,
@@ -22,8 +32,11 @@ import {
   setCornerStyle,
   setDeviceTheme,
   setThemeColor,
+  setWindowTransparent,
   useTheme,
 } from '../../theme';
+import { buildSuggestions } from '../navigation/suggestions';
+import { FrameMeter } from './FrameMeter';
 
 export const HomePage = memo(function HomePage({
   onNavigate,
@@ -56,6 +69,14 @@ export const HomePage = memo(function HomePage({
   const toggleTopBarCoin = useBrowserStore((s) => s.toggleTopBarCoin);
   const sidebarStyle = useBrowserStore((s) => s.sidebarStyle);
   const setSidebarStyle = useBrowserStore((s) => s.setSidebarStyle);
+  const sidebarLocked = useBrowserStore((s) => s.sidebarLocked);
+  const toggleSidebarLocked = useBrowserStore((s) => s.toggleSidebarLocked);
+  const applyRoundChrome = useBrowserStore((s) => s.applyRoundChrome);
+  const roundFrame = theme.corners === 'round';
+
+  useEffect(() => {
+    if (roundFrame) applyRoundChrome(true);
+  }, [applyRoundChrome, roundFrame]);
 
   const showBackground = (url: string | null) => {
     userChanged.current = true;
@@ -173,12 +194,9 @@ export const HomePage = memo(function HomePage({
       <div className="pointer-events-none absolute inset-0 z-10 bg-[radial-gradient(ellipse_at_center,rgba(0,0,0,0.42),transparent_62%)]" />
       {showBrand && (
         <div className="absolute inset-0 z-20 flex items-center justify-center px-6">
-          <div className="flex w-full max-w-[560px] -translate-y-8 flex-col items-center">
-            <Logo className="h-20 drop-shadow-[0_10px_28px_rgba(0,0,0,0.55)]" />
+          <div className="flex w-full max-w-[640px] -translate-y-8 flex-col items-center">
+            <FrameMeter className="mb-2 w-full px-1 pb-0 pt-0 text-[11px] text-white/55 drop-shadow-[0_1px_2px_rgba(0,0,0,0.75)]" />
             <HomeSearch onNavigate={onNavigate} />
-            <p className="mt-3 text-[12px] tracking-wide text-white/90 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
-              powered by DuckDuckGo
-            </p>
           </div>
         </div>
       )}
@@ -288,7 +306,14 @@ export const HomePage = memo(function HomePage({
                   key={style}
                   type="button"
                   aria-pressed={selected}
-                  onClick={() => setCornerStyle(style)}
+                  onClick={() => {
+                    setCornerStyle(style);
+                    if (style === 'round') {
+                      applyRoundChrome(true);
+                      // Match inspiration: page card beside a locked sidebar + gutter.
+                      useBrowserStore.setState({ sidebarLocked: true });
+                    }
+                  }}
                   className={`h-9 rounded-lg text-[12.5px] font-medium ring-1 ring-white/15 ${
                     selected ? 'bg-white/15 text-ink' : 'text-ink-faint'
                   }`}
@@ -299,33 +324,35 @@ export const HomePage = memo(function HomePage({
             })}
           </div>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={tabBar && sidebarStyle !== 'clean'}
-            aria-disabled={sidebarStyle === 'clean'}
-            disabled={sidebarStyle === 'clean'}
-            onClick={() => {
-              if (sidebarStyle === 'clean') return;
-              toggleTabBar();
-            }}
-            className={`flex h-9 items-center justify-between rounded-lg px-2.5 text-[12.5px] ring-1 ring-white/15 ${
-              sidebarStyle === 'clean' ? 'cursor-not-allowed text-ink-faint' : 'text-ink'
-            }`}
-          >
-            <span>Tab bar</span>
-            <span
-              className={`flex h-5 w-9 items-center rounded-full p-0.5 ${
-                tabBar && sidebarStyle !== 'clean' ? 'bg-white/80' : 'bg-white/15'
+          {!roundFrame && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={tabBar && sidebarStyle !== 'clean'}
+              aria-disabled={sidebarStyle === 'clean'}
+              disabled={sidebarStyle === 'clean'}
+              onClick={() => {
+                if (sidebarStyle === 'clean') return;
+                toggleTabBar();
+              }}
+              className={`flex h-9 items-center justify-between rounded-lg px-2.5 text-[12.5px] ring-1 ring-white/15 ${
+                sidebarStyle === 'clean' ? 'cursor-not-allowed text-ink-faint' : 'text-ink'
               }`}
             >
+              <span>Tab bar</span>
               <span
-                className={`h-4 w-4 rounded-full bg-[#16171a] transition-transform ${
-                  tabBar && sidebarStyle !== 'clean' ? 'translate-x-4' : 'translate-x-0'
+                className={`flex h-5 w-9 items-center rounded-full p-0.5 ${
+                  tabBar && sidebarStyle !== 'clean' ? 'bg-white/80' : 'bg-white/15'
                 }`}
-              />
-            </span>
-          </button>
+              >
+                <span
+                  className={`h-4 w-4 rounded-full bg-[#16171a] transition-transform ${
+                    tabBar && sidebarStyle !== 'clean' ? 'translate-x-4' : 'translate-x-0'
+                  }`}
+                />
+              </span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -335,13 +362,15 @@ export const HomePage = memo(function HomePage({
             disabled={sidebarStyle === 'clean'}
             onClick={() => {
               if (sidebarStyle === 'clean') return;
+              const next = !sidebarTransparent;
               toggleSidebarTransparent();
+              setWindowTransparent(next);
             }}
             className={`flex h-9 items-center justify-between rounded-lg px-2.5 text-[12.5px] ring-1 ring-white/15 ${
               sidebarStyle === 'clean' ? 'cursor-not-allowed text-ink-faint' : 'text-ink'
             }`}
           >
-            <span>Transparent sidebar</span>
+            <span>Transparent</span>
             <span
               className={`flex h-5 w-9 items-center rounded-full p-0.5 ${
                 sidebarTransparent && sidebarStyle !== 'clean' ? 'bg-white/80' : 'bg-white/15'
@@ -376,75 +405,102 @@ export const HomePage = memo(function HomePage({
             </span>
           </button>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={topBarPrices && cryptoPrices}
-            aria-disabled={!cryptoPrices}
-            disabled={!cryptoPrices}
-            onClick={() => {
-              if (!cryptoPrices) return;
-              toggleTopBarPrices();
-            }}
-            className={`flex h-9 items-center justify-between rounded-lg px-2.5 text-[12.5px] ring-1 ring-white/15 ${
-              cryptoPrices ? 'text-ink' : 'cursor-not-allowed text-ink-faint'
-            }`}
-          >
-            <span>Top bar prices</span>
-            <span
-              className={`flex h-5 w-9 items-center rounded-full p-0.5 ${
-                topBarPrices && cryptoPrices ? 'bg-white/80' : 'bg-white/15'
-              }`}
-            >
-              <span
-                className={`h-4 w-4 rounded-full bg-[#16171a] transition-transform ${
-                  topBarPrices && cryptoPrices ? 'translate-x-4' : 'translate-x-0'
+          {!roundFrame && (
+            <>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={topBarPrices && cryptoPrices}
+                aria-disabled={!cryptoPrices}
+                disabled={!cryptoPrices}
+                onClick={() => {
+                  if (!cryptoPrices) return;
+                  toggleTopBarPrices();
+                }}
+                className={`flex h-9 items-center justify-between rounded-lg px-2.5 text-[12.5px] ring-1 ring-white/15 ${
+                  cryptoPrices ? 'text-ink' : 'cursor-not-allowed text-ink-faint'
                 }`}
-              />
-            </span>
-          </button>
-          <div className="grid grid-cols-3 gap-2">
-            {(['SOL', 'BTC', 'ETH'] as const).map((symbol) => {
-              const on = topBarCoins.includes(symbol) && cryptoPrices;
-              return (
-                <button
-                  key={symbol}
-                  type="button"
-                  aria-pressed={on}
-                  disabled={!cryptoPrices}
-                  onClick={() => {
-                    if (!cryptoPrices) return;
-                    toggleTopBarCoin(symbol);
-                  }}
-                  className={`h-8 rounded-lg text-[12px] font-medium ring-1 ring-white/15 ${
-                    on ? 'bg-white/15 text-ink' : 'text-ink-faint'
-                  } ${topBarPrices && cryptoPrices ? '' : 'opacity-50'} ${
-                    cryptoPrices ? '' : 'cursor-not-allowed'
+              >
+                <span>Top bar prices</span>
+                <span
+                  className={`flex h-5 w-9 items-center rounded-full p-0.5 ${
+                    topBarPrices && cryptoPrices ? 'bg-white/80' : 'bg-white/15'
                   }`}
                 >
-                  {symbol}
-                </button>
-              );
-            })}
-          </div>
+                  <span
+                    className={`h-4 w-4 rounded-full bg-[#16171a] transition-transform ${
+                      topBarPrices && cryptoPrices ? 'translate-x-4' : 'translate-x-0'
+                    }`}
+                  />
+                </span>
+              </button>
+              <div className="grid grid-cols-3 gap-2">
+                {(['SOL', 'BTC', 'ETH'] as const).map((symbol) => {
+                  const on = topBarCoins.includes(symbol) && cryptoPrices;
+                  return (
+                    <button
+                      key={symbol}
+                      type="button"
+                      aria-pressed={on}
+                      disabled={!cryptoPrices}
+                      onClick={() => {
+                        if (!cryptoPrices) return;
+                        toggleTopBarCoin(symbol);
+                      }}
+                      className={`h-8 rounded-lg text-[12px] font-medium ring-1 ring-white/15 ${
+                        on ? 'bg-white/15 text-ink' : 'text-ink-faint'
+                      } ${topBarPrices && cryptoPrices ? '' : 'opacity-50'} ${
+                        cryptoPrices ? '' : 'cursor-not-allowed'
+                      }`}
+                    >
+                      {symbol}
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
 
           <p className="px-0.5 pt-1 text-[11px] font-medium uppercase tracking-[0.08em] text-ink-faint">
             Sidebar
           </p>
-          <div className="grid grid-cols-2 gap-3 px-1">
-            <SidebarChoice
-              label="Slide"
-              selected={sidebarStyle === 'slide'}
-              onClick={() => setSidebarStyle('slide')}
-              preview="slide"
-            />
-            <SidebarChoice
-              label="Clean"
-              selected={sidebarStyle === 'clean'}
-              onClick={() => setSidebarStyle('clean')}
-              preview="clean"
-            />
-          </div>
+          {roundFrame ? (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={sidebarLocked}
+              onClick={toggleSidebarLocked}
+              className="flex h-9 items-center justify-between rounded-lg px-2.5 text-[12.5px] text-ink ring-1 ring-white/15"
+            >
+              <span>Lock sidebar</span>
+              <span
+                className={`flex h-5 w-9 items-center rounded-full p-0.5 ${
+                  sidebarLocked ? 'bg-white/80' : 'bg-white/15'
+                }`}
+              >
+                <span
+                  className={`h-4 w-4 rounded-full bg-[#16171a] transition-transform ${
+                    sidebarLocked ? 'translate-x-4' : 'translate-x-0'
+                  }`}
+                />
+              </span>
+            </button>
+          ) : (
+            <div className="grid grid-cols-2 gap-3 px-1">
+              <SidebarChoice
+                label="Slide"
+                selected={sidebarStyle === 'slide'}
+                onClick={() => setSidebarStyle('slide')}
+                preview="slide"
+              />
+              <SidebarChoice
+                label="Clean"
+                selected={sidebarStyle === 'clean'}
+                onClick={() => setSidebarStyle('clean')}
+                preview="clean"
+              />
+            </div>
+          )}
 
           <p className="px-0.5 text-[11px] font-medium uppercase tracking-[0.08em] text-ink-faint">
             Background
@@ -486,7 +542,7 @@ export const HomePage = memo(function HomePage({
             onClick={toggleBrand}
             className="flex h-9 items-center justify-between rounded-lg px-2.5 text-[12.5px] text-ink ring-1 ring-white/15"
           >
-            <span>Logo and search</span>
+            <span>Search bar</span>
             <span
               className={`flex h-5 w-9 items-center rounded-full p-0.5 ${
                 showBrand ? 'bg-white/80' : 'bg-white/15'
@@ -525,29 +581,187 @@ export const HomePage = memo(function HomePage({
 });
 
 function HomeSearch({ onNavigate }: { onNavigate?: (url: string) => void }) {
-  const fieldRef = useRef<HTMLInputElement>(null);
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [value, setValue] = useState('');
+  const [focused, setFocused] = useState(false);
+  const [index, setIndex] = useState(0);
+  const [adblockOn, setAdblockOn] = useState(true);
+  const theme = useTheme();
+  const history = useBrowserStore((s) => s.history);
+
+  const rows = useMemo(
+    () => (focused && value.trim() ? buildSuggestions(history, value) : []),
+    [focused, history, value],
+  );
+
+  useEffect(() => {
+    setIndex(0);
+  }, [value, focused]);
+
+  useEffect(() => {
+    let alive = true;
+    void getApi()
+      .adblockState()
+      .then((state) => {
+        if (alive) setAdblockOn(state.enabled);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!focused) return;
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (wrapRef.current?.contains(target)) return;
+      setFocused(false);
+    };
+    window.addEventListener('pointerdown', onPointer);
+    return () => window.removeEventListener('pointerdown', onPointer);
+  }, [focused]);
+
+  const go = (url: string) => {
+    if (!url || !onNavigate) return;
+    onNavigate(url);
+    setValue('');
+    setFocused(false);
+    setIndex(0);
+  };
+
+  const submit = () => {
+    const selected = rows[index];
+    if (selected) {
+      go(selected.url);
+      return;
+    }
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    go(parseAddressBarInput(trimmed).url);
+  };
+
   return (
     <form
-      className="mt-3 w-full"
+      className="w-full"
       onSubmit={(event) => {
         event.preventDefault();
-        const trimmed = fieldRef.current?.value.trim() ?? '';
-        if (!trimmed || !onNavigate) return;
-        onNavigate(parseAddressBarInput(trimmed).url);
-        if (fieldRef.current) fieldRef.current.value = '';
+        submit();
       }}
     >
-      <label className="flex h-12 items-center gap-3 rounded-full bg-white/95 px-4 shadow-[0_10px_32px_rgba(0,0,0,0.28)]">
-        <Search size={16} className="shrink-0 text-neutral-500" strokeWidth={1.75} />
-        <input
-          ref={fieldRef}
-          defaultValue=""
-          placeholder="Search"
-          spellCheck={false}
-          autoComplete="off"
-          className="no-drag min-w-0 flex-1 bg-transparent text-[15px] text-neutral-900 outline-none placeholder:text-neutral-400"
-        />
-      </label>
+      <div
+        ref={wrapRef}
+        className="overflow-hidden rounded-2xl bg-black/45 shadow-[0_20px_60px_rgba(0,0,0,0.45)] ring-1 ring-white/12 backdrop-blur-2xl"
+      >
+        <label className="block px-5 pt-4">
+          <textarea
+            ref={fieldRef}
+            value={value}
+            rows={2}
+            placeholder="Search the web or enter an address"
+            spellCheck={false}
+            autoComplete="off"
+            onFocus={() => setFocused(true)}
+            onChange={(event) => setValue(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowDown' && rows.length > 0) {
+                event.preventDefault();
+                setIndex((current) => Math.min(current + 1, rows.length - 1));
+                return;
+              }
+              if (event.key === 'ArrowUp' && rows.length > 0) {
+                event.preventDefault();
+                setIndex((current) => Math.max(current - 1, 0));
+                return;
+              }
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                setFocused(false);
+                fieldRef.current?.blur();
+                return;
+              }
+              if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                submit();
+              }
+            }}
+            className="no-drag min-h-[52px] w-full resize-none bg-transparent text-[15px] leading-relaxed text-white/95 outline-none placeholder:text-white/40"
+          />
+        </label>
+
+        {rows.length > 0 && (
+          <div className="mx-3 mb-2 overflow-hidden rounded-xl bg-white/[0.04] ring-1 ring-white/8">
+            {rows.map((row, rowIndex) => {
+              const icon =
+                row.favicon || (row.host ? `https://icons.duckduckgo.com/ip3/${row.host}.ico` : '');
+              const selected = rowIndex === Math.min(Math.max(index, 0), rows.length - 1);
+              return (
+                <button
+                  key={row.id}
+                  type="button"
+                  className={`flex w-full items-center gap-2.5 px-3 py-2 text-left transition ${
+                    selected ? 'bg-white/[0.1]' : 'hover:bg-white/[0.06]'
+                  }`}
+                  onMouseEnter={() => setIndex(rowIndex)}
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    go(row.url);
+                  }}
+                >
+                  {row.kind === 'search' ? (
+                    <Search size={14} className="shrink-0 text-white/45" strokeWidth={1.75} />
+                  ) : icon ? (
+                    <img src={icon} alt="" className="h-4 w-4 shrink-0 rounded-sm" />
+                  ) : (
+                    <Clock3 size={14} className="shrink-0 text-white/40" strokeWidth={1.75} />
+                  )}
+                  <span className="min-w-0 flex-1 truncate text-[13px] text-white/88">
+                    {row.kind === 'history' && row.visits > 1 && (
+                      <span className="text-white/40">({row.visits}) </span>
+                    )}
+                    {row.title}
+                    {row.kind === 'history' && (
+                      <span className="text-white/40"> — {row.host}</span>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="flex items-center gap-1.5 px-3 pb-3 pt-1">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/55 ring-1 ring-white/10">
+            <Search size={14} strokeWidth={1.75} />
+          </span>
+
+          <span className="inline-flex h-8 max-w-[46%] items-center gap-1.5 truncate rounded-full bg-white/[0.07] px-2.5 text-[12.5px] text-white/80 ring-1 ring-white/10">
+            <Globe2 size={13} strokeWidth={1.75} className="shrink-0 text-white/55" />
+            <span className="truncate">DuckDuckGo · Search</span>
+          </span>
+
+          <span className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/[0.07] px-2.5 text-[12.5px] text-white/80 ring-1 ring-white/10">
+            <Shield size={13} strokeWidth={1.75} className={adblockOn ? 'text-emerald-300/90' : 'text-white/45'} />
+            <span>{adblockOn ? 'Shield on' : 'Shield off'}</span>
+          </span>
+
+          <span className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white/[0.07] px-2.5 text-[12.5px] text-white/80 ring-1 ring-white/10">
+            <Monitor size={13} strokeWidth={1.75} className="text-white/55" />
+            <span className="capitalize">{theme.corners}</span>
+          </span>
+
+          <button
+            type="submit"
+            title="Go"
+            disabled={!value.trim() && rows.length === 0}
+            className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-neutral-900 transition enabled:hover:bg-white/90 disabled:bg-white/15 disabled:text-white/35"
+          >
+            <ArrowUp size={15} strokeWidth={2.25} />
+          </button>
+        </div>
+      </div>
     </form>
   );
 }

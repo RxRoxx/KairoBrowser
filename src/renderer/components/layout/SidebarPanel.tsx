@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { SidebarSnapshot } from '../../../shared/types';
 import { getApi } from '../../services/ipc';
-import { Sidebar } from './Sidebar';
+import { SIDEBAR_WIDTH, Sidebar } from './Sidebar';
 
 /** Sidebar painted in its own view, above the page, so the page bounds stay put. */
 export function SidebarPanel() {
@@ -15,6 +15,11 @@ export function SidebarPanel() {
   }, []);
 
   useEffect(() => {
+    const glass = snapshot?.sidebarTransparent !== false;
+    document.documentElement.dataset.transparent = glass ? '1' : '0';
+  }, [snapshot?.sidebarTransparent]);
+
+  useEffect(() => {
     const api = getApi();
     const unsub = api.onSidebarState(setSnapshot);
     api.sendSidebarAction({ type: 'hello' });
@@ -22,10 +27,12 @@ export function SidebarPanel() {
   }, []);
 
   useEffect(() => {
+    if (!snapshot || snapshot.sidebarLocked) return;
     const api = getApi();
+    const edge = (snapshot.sidebarWidth ?? SIDEBAR_WIDTH) + 16;
     let past = false;
     const onMove = (event: MouseEvent) => {
-      const next = event.clientX > 296;
+      const next = event.clientX > edge;
       if (!next) {
         past = false;
         return;
@@ -36,7 +43,7 @@ export function SidebarPanel() {
     };
     window.addEventListener('mousemove', onMove);
     return () => window.removeEventListener('mousemove', onMove);
-  }, []);
+  }, [snapshot]);
 
   if (!snapshot) {
     return <div className="h-full bg-surface-1" />;
@@ -47,6 +54,9 @@ export function SidebarPanel() {
     <Sidebar
       floating
       expanded
+      width={snapshot.sidebarWidth ?? SIDEBAR_WIDTH}
+      locked={Boolean(snapshot.sidebarLocked)}
+      roundFrame={Boolean(snapshot.roundFrame)}
       workspaces={snapshot.workspaces}
       activeWorkspaceId={snapshot.activeWorkspaceId}
       walletOpen={Boolean(snapshot.sidebarWallet)}
@@ -66,6 +76,16 @@ export function SidebarPanel() {
       onRenameGroup={(id, name) => api.sendSidebarAction({ type: 'rename-group', id, name })}
       onMoveTab={(id, index) => api.sendSidebarAction({ type: 'move-tab', id, index })}
       onTabContext={(id, x, y) => api.sendSidebarAction({ type: 'tab-menu', id, x, y })}
+      onToggleLock={() => api.sendSidebarAction({ type: 'toggle-lock' })}
+      onResize={(width) => api.sendSidebarAction({ type: 'resize', width })}
+      onMenu={() => api.sendSidebarAction({ type: 'menu' })}
+      onDownloads={() => api.sendSidebarAction({ type: 'downloads' })}
+      onExtensions={(x, y) => api.sendSidebarAction({ type: 'extensions', x, y })}
+      onAdblock={(x, y) => api.sendSidebarAction({ type: 'adblock', x, y })}
+      onBack={() => api.sendSidebarAction({ type: 'go-back' })}
+      onForward={() => api.sendSidebarAction({ type: 'go-forward' })}
+      onReload={() => api.sendSidebarAction({ type: 'reload' })}
+      onStop={() => api.sendSidebarAction({ type: 'stop' })}
       onMouseEnter={() => api.sendSidebarAction({ type: 'enter' })}
       onMouseLeave={() => api.sendSidebarAction({ type: 'leave' })}
     />

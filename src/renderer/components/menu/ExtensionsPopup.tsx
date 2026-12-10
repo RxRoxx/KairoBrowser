@@ -248,8 +248,17 @@ export function ExtensionsPopup({
 
   if (placed) return card;
 
+  const openAbove = y > window.innerHeight / 2;
   return createPortal(
-    <div className="fixed z-[90]" style={{ left: x, top: y }} data-menu-panel>
+    <div
+      className="fixed z-[90]"
+      style={
+        openAbove
+          ? { left: Math.max(8, x), bottom: Math.max(8, window.innerHeight - y) }
+          : { left: Math.max(8, x), top: Math.max(8, y) }
+      }
+      data-menu-panel
+    >
       {card}
     </div>,
     document.body,
