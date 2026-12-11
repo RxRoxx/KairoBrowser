@@ -1,7 +1,7 @@
 import { House, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { addressBarValue, isHomeUrl, isShellUrl, type Favorite } from '../../../shared/types';
-import { focusAddressBar } from '../../services/focus-address';
+import { focusNewTabSearch } from '../../services/focus-address';
 import { getApi } from '../../services/ipc';
 import {
   acceptForeignTab,
@@ -52,7 +52,7 @@ export function TabBar({
     const tab = addTab();
     if (!isShellUrl(tab.url)) void getApi().createTab(tab.id, tab.url);
     setAddressDraft(addressBarValue(tab.url));
-    focusAddressBar();
+    focusNewTabSearch(true);
   };
 
   const close = (id: string) => {

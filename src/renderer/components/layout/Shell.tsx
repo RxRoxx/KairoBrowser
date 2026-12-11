@@ -21,7 +21,7 @@ import { useBrowserStore } from '../../stores/browser-store';
 import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts';
 import { useSidebarPeek } from '../../hooks/useSidebarPeek';
 import { hideGuestPages } from '../../hooks/useViewSync';
-import { focusAddressBar } from '../../services/focus-address';
+import { focusNewTabSearch } from '../../services/focus-address';
 import { presentChrome, releaseChrome } from '../../services/page-actions';
 import { runTabCommand } from '../../services/tab-actions';
 import { AppMenu } from '../menu/AppMenu';
@@ -190,7 +190,7 @@ export function Shell() {
       if (isShellUrl(tab.url)) hideGuestPages();
       else void getApi().createTab(tab.id, tab.url);
       setAddressDraft(addressBarValue(tab.url));
-      if (isHomeUrl(tab.url)) focusAddressBar();
+      if (isHomeUrl(tab.url)) focusNewTabSearch(true);
     },
     [addTab, setAddressDraft],
   );
@@ -233,7 +233,7 @@ export function Shell() {
       if (isShellUrl(tab.url)) hideGuestPages();
       else void getApi().createTab(tab.id, tab.url);
       setAddressDraft(addressBarValue(tab.url));
-      if (isHomeUrl(tab.url)) focusAddressBar();
+      if (isHomeUrl(tab.url)) focusNewTabSearch(true);
     });
   }, [electron, setAddressDraft]);
 

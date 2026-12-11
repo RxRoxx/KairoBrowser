@@ -657,6 +657,7 @@ function HomeSearch({ onNavigate }: { onNavigate?: (url: string) => void }) {
       >
         <label className="block px-5 pt-4">
           <textarea
+            id="kairo-home-search"
             ref={fieldRef}
             value={value}
             rows={2}

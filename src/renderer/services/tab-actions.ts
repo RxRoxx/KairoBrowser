@@ -1,6 +1,6 @@
 import { isHomeUrl, type TabMenuCommand, type TabState } from '../../shared/types';
 import { isIncognitoWindow } from '../incognito';
-import { focusAddressBar } from './focus-address';
+import { focusNewTabSearch } from './focus-address';
 import { getApi } from './ipc';
 import { useBrowserStore } from '../stores/browser-store';
 
@@ -47,7 +47,7 @@ export async function runTabCommand(tabId: string, command: TabMenuCommand): Pro
 
   if (command === 'new-below') {
     const created = store.insertTabAfter(tabId);
-    if (created && isHomeUrl(created.url)) focusAddressBar();
+    if (created && isHomeUrl(created.url)) focusNewTabSearch(true);
     return;
   }
   if (command === 'split') {

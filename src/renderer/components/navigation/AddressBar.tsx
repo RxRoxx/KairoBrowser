@@ -140,7 +140,9 @@ export function AddressBar({ onNavigate }: Props) {
       suggestTimer.current = 0;
       const next = addressBarValue(url);
       const field = inputRef.current;
-      const keepFocus = Boolean(field?.dataset.keep === '1' || (switched && isHomeUrl(url)));
+      // Only keep the header caret when focusAddressBar marked it — new-tab may
+      // send the caret to the homepage search instead.
+      const keepFocus = field?.dataset.keep === '1';
       if (keepFocus && focusedRef.current && addressTyping() && field && document.activeElement === field) {
         setLiveAddressDraft(textRef.current);
         return;

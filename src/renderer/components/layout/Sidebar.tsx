@@ -170,7 +170,10 @@ function SidebarSearch({
         (event.currentTarget.querySelector('input') as HTMLInputElement | null)?.blur();
       }}
     >
-      <label className="flex h-8 items-center gap-2 rounded-md bg-white/10 px-2.5 ring-1 ring-white/12">
+      <label
+        data-sidebar-search=""
+        className="flex h-8 items-center gap-2 rounded-md bg-white/10 px-2.5 ring-1 ring-white/12"
+      >
         <Search size={13} className="shrink-0 text-ink-faint" />
         <input
           value={shown}
