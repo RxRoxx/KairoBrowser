@@ -126,7 +126,10 @@ export type SidebarAction =
   | { type: 'delete-favorite'; id: string }
   | { type: 'delete-group'; id: string }
   | { type: 'rename-group'; id: string; name: string }
-  | { type: 'move-tab'; id: string; index: number };
+  | { type: 'move-tab'; id: string; index: number }
+  | { type: 'split-tabs'; leftId: string; rightId: string; anchorId?: string }
+  | { type: 'toggle-split' }
+  | { type: 'release-split'; tabId: string; place: 'above' | 'below' };
 
 export type SidebarEdgePhase = 'enter' | 'away';
 

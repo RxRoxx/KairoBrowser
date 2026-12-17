@@ -101,6 +101,22 @@ export function registerIpcHandlers(
     getViews(event.sender)?.applyLayout(layout);
   });
 
+  ipcMain.on(IpcChannels.SPLIT_DRAG, (event, active: boolean) => {
+    getViews(event.sender)?.armSplitDrag(Boolean(active));
+  });
+
+  ipcMain.on(
+    IpcChannels.SPLIT_DRAG_POINT,
+    (event, point: { x?: number; y?: number; up?: boolean }) => {
+      if (!point || typeof point.x !== 'number' || typeof point.y !== 'number') return;
+      getViews(event.sender)?.relaySplitDrag(event.sender, {
+        x: point.x,
+        y: point.y,
+        up: Boolean(point.up),
+      });
+    },
+  );
+
   ipcMain.handle(IpcChannels.CAPTURE_TAB, async (event, tabId: string) => {
     return (await getViews(event.sender)?.captureTab(tabId)) ?? null;
   });

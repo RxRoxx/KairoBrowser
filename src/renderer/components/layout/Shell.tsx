@@ -473,6 +473,13 @@ export function Shell() {
       if (action.type === 'delete-group') useBrowserStore.getState().removeBookmarkGroup(action.id);
       if (action.type === 'rename-group') useBrowserStore.getState().renameBookmarkGroup(action.id, action.name);
       if (action.type === 'move-tab') useBrowserStore.getState().moveTab(action.id, action.index);
+      if (action.type === 'split-tabs') {
+        useBrowserStore.getState().pairSplit(action.leftId, action.rightId, action.anchorId);
+      }
+      if (action.type === 'release-split') {
+        useBrowserStore.getState().releaseSplit(action.tabId, action.place);
+      }
+      if (action.type === 'toggle-split') toggleSplit();
       if (action.type === 'tab-menu') {
         useBrowserStore.getState().setTabMenu({ tabId: action.id, x: action.x, y: action.y });
       }
@@ -891,6 +898,10 @@ export function Shell() {
             onDeleteGroup={(id) => useBrowserStore.getState().removeBookmarkGroup(id)}
             onRenameGroup={(id, name) => useBrowserStore.getState().renameBookmarkGroup(id, name)}
             onMoveTab={(id, index) => useBrowserStore.getState().moveTab(id, index)}
+            onSplitTabs={(leftId, rightId, anchorId) => {
+              useBrowserStore.getState().pairSplit(leftId, rightId, anchorId);
+            }}
+            onCloseSplit={(tabId, place) => useBrowserStore.getState().releaseSplit(tabId, place)}
             onTabContext={(id, x, y) => setTabMenu({ tabId: id, x, y })}
             onToggleLock={() => useBrowserStore.getState().toggleSidebarLocked()}
             onResize={(width) => useBrowserStore.getState().setSidebarWidth(width)}

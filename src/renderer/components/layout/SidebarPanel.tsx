@@ -75,6 +75,8 @@ export function SidebarPanel() {
       onDeleteGroup={(id) => api.sendSidebarAction({ type: 'delete-group', id })}
       onRenameGroup={(id, name) => api.sendSidebarAction({ type: 'rename-group', id, name })}
       onMoveTab={(id, index) => api.sendSidebarAction({ type: 'move-tab', id, index })}
+      onSplitTabs={(leftId, rightId, anchorId) => api.sendSidebarAction({ type: 'split-tabs', leftId, rightId, anchorId })}
+      onCloseSplit={(tabId, place) => api.sendSidebarAction({ type: 'release-split', tabId, place })}
       onTabContext={(id, x, y) => api.sendSidebarAction({ type: 'tab-menu', id, x, y })}
       onToggleLock={() => api.sendSidebarAction({ type: 'toggle-lock' })}
       onResize={(width) => api.sendSidebarAction({ type: 'resize', width })}

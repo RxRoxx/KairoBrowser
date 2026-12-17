@@ -13,6 +13,8 @@ const stub: KairoBrowserApi = {
   setAudioMuted: async () => undefined,
   stop: async () => undefined,
   setLayout: async () => undefined,
+  armSplitDrag: () => undefined,
+  onSplitDragPoint: () => () => undefined,
   captureTab: async () => null,
   setChromeHold: async () => undefined,
   focusTab: async () => undefined,

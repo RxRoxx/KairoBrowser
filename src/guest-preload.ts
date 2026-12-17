@@ -7,6 +7,20 @@ const EDGE_PX = 4;
 const CLEAR_PX = 280;
 
 let zone: 'edge' | 'band' | 'page' | null = null;
+let splitDrag = false;
+
+ipcRenderer.on(IpcChannels.SPLIT_DRAG, (_event, active: boolean) => {
+  splitDrag = Boolean(active);
+});
+
+function forwardSplitPointer(event: PointerEvent, up: boolean): void {
+  if (!splitDrag) return;
+  ipcRenderer.send(IpcChannels.SPLIT_DRAG_POINT, { x: event.clientX, y: event.clientY, up });
+}
+
+window.addEventListener('pointermove', (event) => forwardSplitPointer(event, false), true);
+window.addEventListener('pointerup', (event) => forwardSplitPointer(event, true), true);
+window.addEventListener('pointercancel', (event) => forwardSplitPointer(event, true), true);
 
 function phaseFor(x: number): 'edge' | 'band' | 'page' {
   if (x <= EDGE_PX) return 'edge';

@@ -9,6 +9,8 @@ export const IpcChannels = {
   SET_AUDIO_MUTED: 'kairobrowser:set-audio-muted',
   STOP: 'kairobrowser:stop',
   SET_LAYOUT: 'kairobrowser:set-layout',
+  SPLIT_DRAG: 'kairobrowser:split-drag',
+  SPLIT_DRAG_POINT: 'kairobrowser:split-drag-point',
   FOCUS_TAB: 'kairobrowser:focus-tab',
   OPEN_EXTERNAL: 'kairobrowser:open-external',
   TOKEN_DESCRIPTION: 'kairobrowser:token-description',

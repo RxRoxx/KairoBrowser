@@ -683,6 +683,27 @@ export class ViewManager {
     publishExtensionHost();
   }
 
+  /** Tell open pages to forward the pointer while the split divider is dragged. */
+  armSplitDrag(active: boolean): void {
+    for (const managed of this.views.values()) {
+      const wc = managed.view.webContents;
+      if (!wc.isDestroyed()) wc.send(IpcChannels.SPLIT_DRAG, active);
+    }
+  }
+
+  relaySplitDrag(sender: WebContents, point: { x: number; y: number; up: boolean }): void {
+    if (!this.window || this.window.isDestroyed()) return;
+    const managed = [...this.views.values()].find((item) => item.view.webContents.id === sender.id);
+    if (!managed) return;
+    const bounds = managed.view.getBounds();
+    this.window.webContents.send(IpcChannels.SPLIT_DRAG_POINT, {
+      x: bounds.x + point.x,
+      y: bounds.y + point.y,
+      up: point.up,
+    });
+    if (point.up) this.armSplitDrag(false);
+  }
+
   async captureTab(tabId: string): Promise<string | null> {
     const wc = this.loadedWebContents(tabId);
     if (!wc) return null;

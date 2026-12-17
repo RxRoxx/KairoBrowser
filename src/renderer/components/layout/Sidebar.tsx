@@ -39,13 +39,7 @@ import {
 } from '../../../shared/types';
 import { guardChromeDismiss } from '../../services/chrome-sync';
 import { getApi, isElectron } from '../../services/ipc';
-import {
-  acceptForeignTab,
-  currentWindowId,
-  ensureWindowId,
-  readTabDrag,
-  writeTabDrag,
-} from '../../services/tab-drag';
+import { trackTabPointer } from '../../services/tab-drag';
 import { useBrowserStore } from '../../stores/browser-store';
 import { Logo } from '../common/Logo';
 import { FrameMeter } from './FrameMeter';
@@ -362,6 +356,8 @@ interface Props {
   onDeleteGroup?: (id: string) => void;
   onRenameGroup?: (id: string, name: string) => void;
   onMoveTab?: (id: string, index: number) => void;
+  onSplitTabs?: (leftId: string, rightId: string, anchorId: string) => void;
+  onCloseSplit?: (tabId: string, place: 'above' | 'below') => void;
   onTabContext?: (tabId: string, x: number, y: number) => void;
   onToggleLock?: () => void;
   onResize?: (width: number) => void;
@@ -398,7 +394,8 @@ export function Sidebar({
   onDeleteFavorite,
   onDeleteGroup,
   onRenameGroup,
-  onMoveTab,
+  onSplitTabs,
+  onCloseSplit,
   onTabContext,
   onToggleLock,
   onResize,
@@ -428,12 +425,12 @@ export function Sidebar({
   const ws = workspaces[activeWorkspaceId];
   const activeTab = ws.tabs.find((tab) => tab.id === ws.activeTabId);
   const pills = favorites.filter((fav) => fav.url && !isHomeUrl(fav.url) && !fav.groupId).slice(0, 8);
-  const draggingTab = useRef<string | null>(null);
-  const [tabDrop, setTabDrop] = useState<null | { id: string; after: boolean }>(null);
+  const [tabDrop, setTabDrop] = useState<
+    | null
+    | { id: string; kind: 'reorder'; after: boolean }
+    | { id: string; kind: 'split'; side: 'left' | 'right' }
+  >(null);
 
-  useEffect(() => {
-    void ensureWindowId();
-  }, []);
   const [bookmarkMenu, setBookmarkMenu] = useState<null | {
     kind: 'favorite' | 'group';
     id: string;
@@ -668,11 +665,100 @@ export function Sidebar({
           <p className="px-2.5 pb-1 pt-3 text-[12px] font-medium text-ink-faint">Tabs</p>
           <div className="space-y-0.5">
           {ws.tabs.map((tab, index) => {
-            const active = tab.id === ws.activeTabId;
-            const secondary = tab.id === ws.secondaryTabId && ws.splitEnabled;
+            const partnerId = ws.splitEnabled ? ws.secondaryTabId : null;
+            if (partnerId && tab.id === partnerId) return null;
+            const partner =
+              partnerId && tab.id === ws.activeTabId
+                ? (ws.tabs.find((item) => item.id === partnerId) ?? null)
+                : null;
             const previous = ws.tabs[index - 1];
             const showGroup = Boolean(tab.groupId) && tab.groupId !== previous?.groupId;
-            const dropping = tabDrop?.id === tab.id;
+            const row = (item: TabState, beside: boolean) => {
+              const active = item.id === ws.activeTabId;
+              const paired = Boolean(partnerId && (item.id === ws.activeTabId || item.id === partnerId));
+              const dropping = tabDrop?.id === item.id;
+              return (
+              <div
+                key={item.id}
+                role="button"
+                tabIndex={0}
+                data-tab-id={item.id}
+                onPointerDown={(event) => {
+                  trackTabPointer(
+                    event,
+                    item.id,
+                    (hover) => {
+                      setTabDrop(hover ? { id: hover.id, kind: 'split', side: hover.side } : null);
+                    },
+                    (hover, delta) => {
+                      const vertical = Math.abs(delta.dy) >= 12 && Math.abs(delta.dy) > Math.abs(delta.dx);
+                      if (paired && vertical) {
+                        onCloseSplit?.(item.id, delta.dy < 0 ? 'above' : 'below');
+                        return;
+                      }
+                      if (!hover) return;
+                      const left = hover.side === 'left' ? item.id : hover.id;
+                      const right = hover.side === 'left' ? hover.id : item.id;
+                      onSplitTabs?.(left, right, hover.id);
+                    },
+                  );
+                }}
+                onMouseDown={(event) => {
+                  if (event.button !== 1) return;
+                  event.preventDefault();
+                  onCloseTab(item.id);
+                }}
+                onClick={() => onSelectTab(item.id)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  onSelectTab(item.id);
+                  onTabContext?.(item.id, event.clientX, event.clientY);
+                }}
+                className={clsx(
+                  'group relative flex h-8 min-w-0 cursor-grab items-center rounded-md px-2 active:cursor-grabbing',
+                  'transition-colors',
+                  beside ? 'flex-1' : 'w-full',
+                  active
+                    ? transparent
+                      ? 'bg-white/16 text-ink ring-1 ring-white/12'
+                      : 'bg-white/[0.12] text-ink'
+                    : 'text-ink-soft hover:bg-white/10',
+                  item.hibernated && 'opacity-50',
+                  dropping && tabDrop?.kind === 'reorder' && tabDrop.after && 'border-b border-ink/70',
+                  dropping && tabDrop?.kind === 'reorder' && !tabDrop.after && 'border-t border-ink/70',
+                  dropping && tabDrop?.kind === 'split' && 'ring-1 ring-white/30',
+                )}
+              >
+                {dropping && tabDrop?.kind === 'split' && (
+                  <span
+                    className={clsx(
+                      'pointer-events-none absolute inset-y-0 w-1/2 rounded-md bg-white/20',
+                      tabDrop.side === 'left' ? 'left-0' : 'right-0',
+                    )}
+                  />
+                )}
+                <div className={clsx('flex min-w-0 flex-1 items-center text-left', beside ? 'gap-1.5 pr-3' : 'gap-2.5 pr-4')}>
+                  <TabGlyph tab={item} />
+                  <span className="truncate text-[13px]">{item.title || 'Tab'}</span>
+                  {item.muted && <VolumeX size={12} className="shrink-0 text-ink-faint" />}
+                </div>
+                <button
+                  type="button"
+                  draggable={false}
+                  className="absolute right-1 flex h-5 w-5 items-center justify-center rounded opacity-0 transition-opacity group-hover:opacity-100"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onMouseDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onCloseTab(item.id);
+                  }}
+                  title="Close"
+                >
+                  <X size={12} className="text-ink-faint hover:text-danger" />
+                </button>
+              </div>
+              );
+            };
             return (
               <div key={tab.id}>
                 {showGroup && (
@@ -680,95 +766,11 @@ export function Sidebar({
                     {tab.groupTitle || 'Group'}
                   </div>
                 )}
-              <div
-                role="button"
-                tabIndex={0}
-                draggable
-                onDragStart={(event) => {
-                  draggingTab.current = tab.id;
-                  writeTabDrag(event.dataTransfer, {
-                    tabId: tab.id,
-                    url: tab.url,
-                    title: tab.title || '',
-                    favicon: tab.favicon,
-                    windowId: currentWindowId(),
-                  });
-                }}
-                onDragOver={(event) => {
-                  event.preventDefault();
-                  event.dataTransfer.dropEffect = 'move';
-                  const after = event.clientY > event.currentTarget.getBoundingClientRect().top + event.currentTarget.offsetHeight / 2;
-                  setTabDrop({ id: tab.id, after });
-                }}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  const foreign = readTabDrag(event.dataTransfer);
-                  if (foreign && foreign.windowId !== currentWindowId()) {
-                    void acceptForeignTab(foreign);
-                    draggingTab.current = null;
-                    setTabDrop(null);
-                    return;
-                  }
-                  const id = draggingTab.current || foreign?.tabId || event.dataTransfer.getData('text/plain');
-                  const from = ws.tabs.findIndex((item) => item.id === id);
-                  if (from >= 0 && id) {
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    const after = event.clientY > rect.top + rect.height / 2;
-                    let to = index + (after ? 1 : 0);
-                    if (from < to) to -= 1;
-                    if (from !== to) onMoveTab?.(id, to);
-                  }
-                  draggingTab.current = null;
-                  setTabDrop(null);
-                }}
-                onDragEnd={() => {
-                  draggingTab.current = null;
-                  setTabDrop(null);
-                }}
-                onMouseDown={(event) => {
-                  if (event.button !== 1) return;
-                  event.preventDefault();
-                  onCloseTab(tab.id);
-                }}
-                onClick={() => onSelectTab(tab.id)}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  onSelectTab(tab.id);
-                  onTabContext?.(tab.id, event.clientX, event.clientY);
-                }}
-                className={clsx(
-                  'group relative flex h-8 cursor-grab items-center rounded-md px-2 active:cursor-grabbing',
-                  'transition-colors',
-                  active
-                    ? transparent
-                      ? 'bg-white/16 text-ink ring-1 ring-white/12'
-                      : 'bg-white/[0.12] text-ink'
-                    : 'text-ink-soft hover:bg-white/10',
-                  secondary && !active && 'ring-1 ring-white/15',
-                  tab.hibernated && 'opacity-50',
-                  dropping && tabDrop?.after && 'border-b border-ink/70',
-                  dropping && tabDrop && !tabDrop.after && 'border-t border-ink/70',
+                {partner ? (
+                  <div className="flex gap-0.5">{row(tab, true)}{row(partner, true)}</div>
+                ) : (
+                  row(tab, false)
                 )}
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-2.5 pr-4 text-left">
-                  <TabGlyph tab={tab} />
-                  <span className="truncate text-[13px]">{tab.title || 'Tab'}</span>
-                  {tab.muted && <VolumeX size={12} className="shrink-0 text-ink-faint" />}
-                </div>
-                <button
-                  type="button"
-                  draggable={false}
-                  className="absolute right-1.5 flex h-5 w-5 items-center justify-center rounded opacity-0 transition-opacity group-hover:opacity-100"
-                  onMouseDown={(event) => event.stopPropagation()}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onCloseTab(tab.id);
-                  }}
-                  title="Close"
-                >
-                  <X size={12} className="text-ink-faint hover:text-danger" />
-                </button>
-              </div>
               </div>
             );
           })}

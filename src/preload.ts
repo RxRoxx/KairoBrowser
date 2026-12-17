@@ -34,6 +34,8 @@ export interface KairoBrowserApi {
   setAudioMuted: (tabId: string, muted: boolean) => Promise<void>;
   stop: (tabId: string) => Promise<void>;
   setLayout: (layout: SplitLayout) => Promise<void>;
+  armSplitDrag: (active: boolean) => void;
+  onSplitDragPoint: (cb: (point: { x: number; y: number; up: boolean }) => void) => () => void;
   captureTab: (tabId: string) => Promise<string | null>;
   setChromeHold: (hold: boolean, epoch: number) => Promise<void>;
   focusTab: (tabId: string) => Promise<void>;
@@ -119,6 +121,12 @@ const api: KairoBrowserApi = {
     ipcRenderer.invoke(IpcChannels.SET_AUDIO_MUTED, tabId, muted),
   stop: (tabId) => ipcRenderer.invoke(IpcChannels.STOP, tabId),
   setLayout: (layout) => ipcRenderer.invoke(IpcChannels.SET_LAYOUT, layout),
+  armSplitDrag: (active) => ipcRenderer.send(IpcChannels.SPLIT_DRAG, active),
+  onSplitDragPoint: (cb) => {
+    const handler = (_event: IpcRendererEvent, point: { x: number; y: number; up: boolean }) => cb(point);
+    ipcRenderer.on(IpcChannels.SPLIT_DRAG_POINT, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.SPLIT_DRAG_POINT, handler);
+  },
   captureTab: (tabId) => ipcRenderer.invoke(IpcChannels.CAPTURE_TAB, tabId),
   setChromeHold: (hold, epoch) =>
     ipcRenderer.invoke(IpcChannels.SET_CHROME_HOLD, hold, epoch),

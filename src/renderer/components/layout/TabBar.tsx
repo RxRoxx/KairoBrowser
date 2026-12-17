@@ -1,5 +1,5 @@
 import { House, Plus, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { addressBarValue, isHomeUrl, isShellUrl, type Favorite } from '../../../shared/types';
 import { focusNewTabSearch } from '../../services/focus-address';
 import { getApi } from '../../services/ipc';
@@ -9,7 +9,7 @@ import {
   ensureWindowId,
   readTabDrag,
   TAB_DRAG_MIME,
-  writeTabDrag,
+  trackTabPointer,
 } from '../../services/tab-drag';
 import { useBrowserStore } from '../../stores/browser-store';
 
@@ -33,8 +33,10 @@ export function TabBar({
   const setAddressDraft = useBrowserStore((s) => s.setAddressDraft);
   const setTabMenu = useBrowserStore((s) => s.setTabMenu);
   const moveTab = useBrowserStore((s) => s.moveTab);
+  const pairSplit = useBrowserStore((s) => s.pairSplit);
+  const releaseSplit = useBrowserStore((s) => s.releaseSplit);
   const draggingTab = useRef<string | null>(null);
-  const [tabDrop, setTabDrop] = useState<null | { id: string; after: boolean }>(null);
+  const [tabDrop, setTabDrop] = useState<null | { id: string; edge: 'before' | 'after' | 'left' | 'right' }>(null);
   const [foreignHover, setForeignHover] = useState(false);
 
   useEffect(() => {
@@ -69,31 +71,6 @@ export function TabBar({
     return [...transfer.types].includes(TAB_DRAG_MIME);
   };
 
-  const dropForeignOrReorder = async (
-    transfer: DataTransfer | null,
-    index: number,
-    after: boolean,
-  ) => {
-    const foreign = readTabDrag(transfer);
-    if (foreign && foreign.windowId !== currentWindowId()) {
-      await acceptForeignTab(foreign);
-      draggingTab.current = null;
-      setTabDrop(null);
-      setForeignHover(false);
-      return;
-    }
-    const id = draggingTab.current || foreign?.tabId || transfer?.getData('text/plain') || '';
-    const from = workspace.tabs.findIndex((item) => item.id === id);
-    if (id && from >= 0) {
-      let to = index + (after ? 1 : 0);
-      if (from < to) to -= 1;
-      if (from !== to) moveTab(id, to);
-    }
-    draggingTab.current = null;
-    setTabDrop(null);
-    setForeignHover(false);
-  };
-
   return (
     <div
       className={`no-drag flex h-9 shrink-0 items-center gap-1 border-b border-line-soft chrome-blur pr-1.5 transition-[padding] duration-200 ${
@@ -109,7 +86,17 @@ export function TabBar({
       onDragLeave={() => setForeignHover(false)}
       onDrop={(event) => {
         event.preventDefault();
-        void dropForeignOrReorder(event.dataTransfer, workspace.tabs.length, true);
+        const foreign = readTabDrag(event.dataTransfer);
+        if (foreign && foreign.windowId !== currentWindowId()) {
+          void acceptForeignTab(foreign);
+        } else {
+          const id = draggingTab.current || foreign?.tabId || event.dataTransfer.getData('text/plain') || '';
+          const from = workspace.tabs.findIndex((item) => item.id === id);
+          if (id && from >= 0 && from !== workspace.tabs.length - 1) moveTab(id, workspace.tabs.length - 1);
+        }
+        draggingTab.current = null;
+        setTabDrop(null);
+        setForeignHover(false);
       }}
     >
       {bookmarks.length > 0 && (
@@ -125,42 +112,63 @@ export function TabBar({
         </div>
       )}
       <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-        {workspace.tabs.map((tab, index) => (
-          <TabChip
-            key={tab.id}
-            title={tab.title || 'Tab'}
-            url={tab.url}
-            favicon={tab.favicon}
-            active={tab.id === workspace.activeTabId}
-            loading={tab.isLoading}
-            dropEdge={tabDrop?.id === tab.id ? (tabDrop.after ? 'after' : 'before') : null}
-            onSelect={() => select(tab.id)}
-            onClose={() => close(tab.id)}
-            onContext={(x, y) => {
-              select(tab.id);
-              setTabMenu({ tabId: tab.id, x, y });
-            }}
-            onDragStart={(transfer) => {
-              draggingTab.current = tab.id;
-              writeTabDrag(transfer, {
-                tabId: tab.id,
-                url: tab.url,
-                title: tab.title || '',
-                favicon: tab.favicon,
-                windowId: currentWindowId(),
-              });
-            }}
-            onDragOver={(after) => setTabDrop({ id: tab.id, after })}
-            onDrop={(transfer, after) => {
-              void dropForeignOrReorder(transfer, index, after);
-            }}
-            onDragEnd={() => {
-              draggingTab.current = null;
-              setTabDrop(null);
-              setForeignHover(false);
-            }}
-          />
-        ))}
+        {workspace.tabs.map((tab) => {
+          const partnerId = workspace.splitEnabled ? workspace.secondaryTabId : null;
+          if (partnerId && tab.id === partnerId) return null;
+          const partner =
+            partnerId && tab.id === workspace.activeTabId
+              ? (workspace.tabs.find((item) => item.id === partnerId) ?? null)
+              : null;
+          const chip = (item: typeof tab, beside: boolean) => {
+            const paired = Boolean(partnerId && (item.id === workspace.activeTabId || item.id === partnerId));
+            return (
+            <TabChip
+              key={item.id}
+              tabId={item.id}
+              title={item.title || 'Tab'}
+              url={item.url}
+              favicon={item.favicon}
+              active={item.id === workspace.activeTabId}
+              beside={beside}
+              loading={item.isLoading}
+              dropEdge={tabDrop?.id === item.id ? tabDrop.edge : null}
+              onSelect={() => select(item.id)}
+              onClose={() => close(item.id)}
+              onContext={(x, y) => {
+                select(item.id);
+                setTabMenu({ tabId: item.id, x, y });
+              }}
+              onPointerDown={(event) => {
+                trackTabPointer(
+                  event,
+                  item.id,
+                  (hover) => {
+                    setTabDrop(hover ? { id: hover.id, edge: hover.side } : null);
+                  },
+                  (hover, delta) => {
+                    const vertical = Math.abs(delta.dy) >= 12 && Math.abs(delta.dy) > Math.abs(delta.dx);
+                    if (paired && vertical) {
+                      releaseSplit(item.id, delta.dy < 0 ? 'above' : 'below');
+                      return;
+                    }
+                    if (!hover) return;
+                    const left = hover.side === 'left' ? item.id : hover.id;
+                    const right = hover.side === 'left' ? hover.id : item.id;
+                    pairSplit(left, right, hover.id);
+                  },
+                );
+              }}
+            />
+            );
+          };
+          if (!partner) return chip(tab, false);
+          return (
+            <div key={tab.id} className="flex shrink-0 items-center gap-0.5">
+              {chip(tab, true)}
+              {chip(partner, true)}
+            </div>
+          );
+        })}
         <button
           type="button"
           title="New tab"
@@ -226,33 +234,31 @@ function hostIcon(url: string): string | null {
 }
 
 function TabChip({
+  tabId,
   title,
   url,
   favicon,
   active,
+  beside = false,
   loading,
   dropEdge,
   onSelect,
   onClose,
   onContext,
-  onDragStart,
-  onDragOver,
-  onDrop,
-  onDragEnd,
+  onPointerDown,
 }: {
+  tabId: string;
   title: string;
   url: string;
   favicon: string | null;
   active: boolean;
+  beside?: boolean;
   loading: boolean;
-  dropEdge: 'before' | 'after' | null;
+  dropEdge: 'before' | 'after' | 'left' | 'right' | null;
   onSelect: () => void;
   onClose: () => void;
   onContext: (x: number, y: number) => void;
-  onDragStart: (transfer: DataTransfer) => void;
-  onDragOver: (after: boolean) => void;
-  onDrop: (transfer: DataTransfer, after: boolean) => void;
-  onDragEnd: () => void;
+  onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
 }) {
   const [siteFailed, setSiteFailed] = useState(false);
   const [hostFailed, setHostFailed] = useState(false);
@@ -267,24 +273,8 @@ function TabChip({
     <div
       role="button"
       tabIndex={0}
-      draggable
-      onDragStart={(event) => {
-        onDragStart(event.dataTransfer);
-      }}
-      onDragOver={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        event.dataTransfer.dropEffect = 'move';
-        const rect = event.currentTarget.getBoundingClientRect();
-        onDragOver(event.clientX > rect.left + rect.width / 2);
-      }}
-      onDrop={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        const rect = event.currentTarget.getBoundingClientRect();
-        onDrop(event.dataTransfer, event.clientX > rect.left + rect.width / 2);
-      }}
-      onDragEnd={onDragEnd}
+      data-tab-id={tabId}
+      onPointerDown={onPointerDown}
       onClick={onSelect}
       onMouseDown={(event) => {
         if (event.button !== 1) return;
@@ -295,10 +285,21 @@ function TabChip({
         event.preventDefault();
         onContext(event.clientX, event.clientY);
       }}
-      className={`group flex h-7 w-[168px] shrink-0 cursor-grab items-center gap-1.5 rounded-md px-2 active:cursor-grabbing ${
-        active ? 'bg-surface-3 text-ink' : 'text-ink-soft hover:bg-surface-2'
-      } ${dropEdge === 'before' ? 'border-l border-ink/70' : ''} ${dropEdge === 'after' ? 'border-r border-ink/70' : ''}`}
+      className={`group relative flex h-7 shrink-0 cursor-grab items-center gap-1.5 rounded-md px-2 active:cursor-grabbing ${
+        beside ? 'w-[132px]' : 'w-[168px]'
+      } ${active ? 'bg-surface-3 text-ink' : 'text-ink-soft hover:bg-surface-2'} ${
+        dropEdge === 'before' ? 'border-l border-ink/70' : ''
+      } ${dropEdge === 'after' ? 'border-r border-ink/70' : ''} ${
+        dropEdge === 'left' || dropEdge === 'right' ? 'ring-1 ring-white/40' : ''
+      }`}
     >
+      {(dropEdge === 'left' || dropEdge === 'right') && (
+        <span
+          className={`pointer-events-none absolute inset-y-0 w-1/2 rounded-md bg-white/20 ${
+            dropEdge === 'left' ? 'left-0' : 'right-0'
+          }`}
+        />
+      )}
       <div className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
         {home ? (
           <House size={13} strokeWidth={1.75} className="shrink-0 text-ink-soft" />
@@ -321,6 +322,7 @@ function TabChip({
         type="button"
         title="Close"
         draggable={false}
+        onPointerDown={(event) => event.stopPropagation()}
         onMouseDown={(event) => event.stopPropagation()}
         onClick={(event) => {
           event.stopPropagation();

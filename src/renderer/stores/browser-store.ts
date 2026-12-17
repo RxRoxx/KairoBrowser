@@ -267,6 +267,8 @@ export interface BrowserStore {
   hibernateTab: (tabId: string) => void;
   hibernateOthers: (tabId: string) => void;
   splitBeside: (tabId: string) => void;
+  pairSplit: (leftId: string, rightId: string, anchorId?: string) => void;
+  releaseSplit: (tabId: string, place: 'above' | 'below') => void;
 
   addFavorite: (title: string, url: string, favicon?: string | null, groupId?: string | null) => void;
   placeBookmark: (groupId: string | null) => void;
@@ -655,7 +657,7 @@ export const useBrowserStore = create<BrowserStore>()(
 
       setSplitRatio: (ratio) => {
         const wsId = get().activeWorkspaceId;
-        const clamped = Math.min(0.8, Math.max(0.2, ratio));
+        const clamped = Math.min(0.88, Math.max(0.12, ratio));
         set((s) => ({
           workspaces: {
             ...s.workspaces,
@@ -1006,6 +1008,63 @@ export const useBrowserStore = create<BrowserStore>()(
           },
           addressDraft: addressBarValue(tab?.url ?? ''),
           showContractActions: false,
+        }));
+      },
+
+      pairSplit: (leftId, rightId, anchorId) => {
+        if (!leftId || !rightId || leftId === rightId) return;
+        const wsId = get().activeWorkspaceId;
+        const ws = get().workspaces[wsId];
+        const left = ws.tabs.find((tab) => tab.id === leftId);
+        const right = ws.tabs.find((tab) => tab.id === rightId);
+        if (!left || !right) return;
+        const anchor = anchorId === rightId ? rightId : leftId;
+        const movingId = anchor === leftId ? rightId : leftId;
+        const moving = movingId === leftId ? left : right;
+        const tabs = ws.tabs
+          .filter((tab) => tab.id !== movingId)
+          .map((tab) => (tab.id === anchor ? { ...tab, hibernated: false } : tab));
+        const at = tabs.findIndex((tab) => tab.id === anchor);
+        tabs.splice(anchor === leftId ? at + 1 : Math.max(0, at), 0, { ...moving, hibernated: false });
+        set((s) => ({
+          workspaces: {
+            ...s.workspaces,
+            [wsId]: {
+              ...s.workspaces[wsId],
+              activeTabId: leftId,
+              secondaryTabId: rightId,
+              splitEnabled: true,
+              tabs,
+            },
+          },
+          addressDraft: addressBarValue(left.url),
+          showContractActions: false,
+        }));
+      },
+
+      releaseSplit: (tabId, place) => {
+        const wsId = get().activeWorkspaceId;
+        const ws = get().workspaces[wsId];
+        if (!ws.splitEnabled || !ws.secondaryTabId) return;
+        const partnerId =
+          tabId === ws.activeTabId ? ws.secondaryTabId : tabId === ws.secondaryTabId ? ws.activeTabId : null;
+        if (!partnerId) return;
+        const dragged = ws.tabs.find((tab) => tab.id === tabId);
+        if (!dragged) return;
+        const tabs = ws.tabs.filter((tab) => tab.id !== tabId);
+        const at = tabs.findIndex((tab) => tab.id === partnerId);
+        if (at >= 0) tabs.splice(place === 'above' ? at : at + 1, 0, dragged);
+        else tabs.push(dragged);
+        set((s) => ({
+          workspaces: {
+            ...s.workspaces,
+            [wsId]: {
+              ...s.workspaces[wsId],
+              tabs,
+              splitEnabled: false,
+              secondaryTabId: null,
+            },
+          },
         }));
       },
 

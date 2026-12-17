@@ -1,8 +1,8 @@
-import { useMemo, type CSSProperties } from 'react';
+import { useEffect, useMemo, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { EXTENSIONS_URL, isShellUrl, isSiteSettingsUrl, paneBounds, type ContentBounds } from '../../../shared/types';
 import { useContentBounds } from '../../hooks/useContentBounds';
 import { useViewSync } from '../../hooks/useViewSync';
-import { isElectron } from '../../services/ipc';
+import { getApi, isElectron } from '../../services/ipc';
 import { useBrowserStore } from '../../stores/browser-store';
 import { ExtensionsPage } from '../menu/ExtensionsPage';
 import { SiteSettingsPage } from '../menu/SiteSettingsPage';
@@ -75,13 +75,14 @@ export function ContentArea({
       return (
         <div className="flex min-h-0 flex-1 overflow-hidden bg-surface-0">
           <div
-            className="relative min-h-0 min-w-0 overflow-hidden border-r border-line"
+            className="relative min-h-0 min-w-0 overflow-hidden"
             style={{ width: `${ws.splitRatio * 100}%` }}
           >
             <div className="absolute left-0 top-0" style={zoomFill(pageZoom, 0, 0)}>
               {primaryShell ? <ShellPage url={primary.url} onNavigate={onNavigate} /> : <WebPanel tab={primary} />}
             </div>
           </div>
+          <SplitDivider />
           <div
             className="relative min-h-0 min-w-0 overflow-hidden"
             style={{ width: `${(1 - ws.splitRatio) * 100}%` }}
@@ -114,6 +115,19 @@ export function ContentArea({
     height: bounds.height,
   };
   const split = Boolean(ws.splitEnabled && secondary);
+  useEffect(() => {
+    if (!electron || !split) return;
+    return getApi().onSplitDragPoint((point) => {
+      if (bounds.width < 10) return;
+      useBrowserStore.getState().setSplitRatio((point.x - bounds.x) / bounds.width);
+      if (point.up) getApi().armSplitDrag(false);
+    });
+  }, [bounds.width, bounds.x, electron, split]);
+  const leftPane = paneBounds(
+    { x: 0, y: 0, width: bounds.width, height: bounds.height },
+    'left',
+    ws.splitRatio,
+  );
   const shellPanes: Array<'full' | 'left' | 'right'> = [];
   if (split) {
     if (primaryShell) shellPanes.push('left');
@@ -127,6 +141,12 @@ export function ContentArea({
         className="absolute inset-0"
         // WebContentsView paints above this empty host region.
       />
+      {split && bounds.width > 10 && (
+        <SplitDivider
+          className="absolute z-30"
+          style={{ left: leftPane.width, top: 0, height: '100%' }}
+        />
+      )}
       {pageHold.map((shot) => {
         const rect = paneBounds(host, shot.side, ws.splitRatio);
         return (
@@ -170,6 +190,54 @@ export function ContentArea({
           Sem tabs abertas
         </div>
       )}
+    </div>
+  );
+}
+
+function SplitDivider({ className = '', style }: { className?: string; style?: CSSProperties }) {
+  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const host = event.currentTarget.parentElement;
+    if (!host) return;
+    const rect = host.getBoundingClientRect();
+    const apply = (clientX: number) => {
+      if (rect.width < 10) return;
+      useBrowserStore.getState().setSplitRatio((clientX - rect.left) / rect.width);
+    };
+    apply(event.clientX);
+    const electron = isElectron();
+    if (electron) getApi().armSplitDrag(true);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Pages forward the pointer while the drag stays armed.
+    }
+    const move = (ev: PointerEvent) => apply(ev.clientX);
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      if (electron) getApi().armSplitDrag(false);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      title="Drag to resize. Double-click to close the split."
+      className={`flex h-full w-[6px] shrink-0 cursor-col-resize items-center justify-center bg-white/10 ${className}`}
+      style={style}
+      onPointerDown={onPointerDown}
+      onDoubleClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        useBrowserStore.getState().toggleSplit();
+      }}
+    >
+      <span className="pointer-events-none h-10 w-[2px] rounded-full bg-white/70" />
     </div>
   );
 }
